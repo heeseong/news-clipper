@@ -505,7 +505,7 @@ news-clipper/
 | 9.3 | 메트릭 대시보드 | 완료 (`app/maintenance/metrics.py`, `GET /api/admin/metrics`, 관리 > 운영 지표: 처리 시간, 자동 검출률, 경계·제목 수정률, LLM 토큰, 업로드 성공률) |
 | 9.4 | 배포 문서, Postgres 백업, HTTPS 리버스 프록시 | 완료(일반안): `docs/deploy.md`(서버 준비, 설치, HTTPS 예시(nginx·Caddy, `WEB_BIND`), 업데이트·되돌리기, 보존, 백업·복원, 점검표), `ops/backup.sh`. 실제 서버에 맞춘 적용은 서버 정보를 받은 뒤 |
 | 9.5 | 실제 방송 5편 이상 파일럿 → 골든셋 확대 → 파라미터 튜닝 | 남음 (녹화본 필요, 아래 "M9 남은 작업 가이드") |
-| 9.6 | 운영 서버 배포·확인 (DoD에 포함, 2026-11-21 표에 추가) | 남음 (서버 정보 필요, 사용자가 서버에서 실행) |
+| 9.6 | 운영 서버 배포·확인 (DoD에 포함, 2026-11-21 표에 추가) | 진행 중: Mac Pro(2013)에 설치·기동 확인(2026-11-30, 아래 "운영 서버 설치 현황"). 첫 녹화본 처리, 채널 연결, 백업·보존 설정이 남음 |
 
 **DoD (제안)**: 운영 서버에 HTTPS로 배포되고, 백업·정리 작업이 돌고, 실제 방송 5편 이상을 파일럿으로 처리해 정렬·검수 지표를 기록한다.
 
@@ -516,6 +516,40 @@ news-clipper/
 - **프로그램 프로필 수정**: 관리 화면은 `PATCH`(보낸 칸만 바뀜)를 쓴다. `PUT`은 그대로(전체 교체)
 - **백업**: DB(`pg_dump` custom 형식), 썸네일 템플릿(`storage/branding`), `.env`(키). 녹화본·렌더는 넣지 않는다. 기본 14일 보관
 - **HTTPS**: 웹 컨테이너는 HTTP만. 사내 리버스 프록시나 같은 서버의 nginx·Caddy로 앞에서 받는다. 같은 서버면 `WEB_BIND=127.0.0.1`
+
+### 운영 서버 설치 현황과 서버 테스트 진행 방법 (2026-11-30 — 새 세션은 여기부터 읽는다)
+
+**서버** (사용자가 설치·운영, 이 세션에서는 접속할 수 없다)
+- Mac Pro (Late 2013): Intel Xeon E5 12코어 2.7GHz(Ivy Bridge, **AVX2 없음**), 메모리 64GB, GPU 안 씀
+- macOS를 지우고 Linux를 설치했다(셸 프롬프트·`.sudo_as_admin_successful`로 보아 Ubuntu). 호스트 이름 `macpro-server`, 사용자 `sysadmin`, 설치 위치 **`/opt/news-clipper`**, `docker compose`는 `sudo`로 실행 중
+- 사내 PC 브라우저에서 `http://서버주소:8080`으로 접속한다. 녹화본은 사내 PC에서 서버로 바로 올리므로 **녹화본을 세션에 올릴 필요가 없다**(첨부 크기 제한 때문에 이 방식을 택함)
+
+**설치하면서 있었던 일 (2026-11-30)**
+- `docker compose up -d --build`: 이미지 빌드 약 6분(372초)
+- migrate 실패: `POSTGRES_PASSWORD`에 `#`·`@`가 있어서 DB 접속 주소가 깨짐(`failed to resolve host '#@postgres'`) → 영문·숫자 비밀번호로 바꾸고 `docker compose down -v` 뒤 다시 `up -d` → 정상. `.env.example`과 `docs/deploy.md`에 적어 둠
+- `docker compose` 명령을 홈 폴더에서 실행해 `no configuration file provided`가 나옴 → `/opt/news-clipper`에서 실행해야 한다
+- 확인 완료: 모든 서비스 기동, `curl localhost:8080/readyz` → database·redis `ok`, `worker-align`에서 `torch 2.15.0+cpu`, CPU capability `DEFAULT`(AVX2 경로 없음 — 정렬이 최신 CPU보다 느린 이유, 동작은 함)
+- 권장한 설정: `.env`에 `ALIGN_THREADS=10` 추가 후 `sudo docker compose up -d`. **적용했는지는 확인 전.** 서버 `.env`의 나머지 값(`NEWSROOM_PROVIDER=marsl`인지, `PUBLISHER`, `LLM_PROVIDER` 등)도 사용자에게 확인할 것
+
+**아직 안 한 것 (다음 세션에서 이어서)**
+1. 관리 > 프로그램: `뉴스데스크`, `뉴스투데이` 추가(뉴스투데이의 전날 방송분 제외 = `뉴스데스크`), 방송 시각
+2. HD 녹화본 첫 처리 → 단계별 시간, 정렬 결과, 렌더 시간. 첫 작업은 정렬 모델 1.2GB를 받느라 느리다(두 번째부터 시간을 본다)
+3. 그 뒤 파일럿(9.5) 5편 이상, 채널 연결·실제 업로드(9.6), 백업 cron, 보존 정리 켜기
+
+**예상 처리 시간 (추정, 실측으로 바꿀 것)**: 30분 HD 방송 기준 검수 화면까지 12~25분(명세 목표 10분), 2분 클립 렌더 1~2분(목표 1분). 근거: 이 세션(최신 Xeon 4코어, AVX-512)에서 20분 320×240 축소본이 정렬 218초·프록시 67초·썸네일 30초, 116초 클립 렌더 14초. 느리면 조정할 것: `ALIGN_THREADS`(10~12), `MEDIA_CONCURRENCY`(2), `RENDER_PRESET=veryfast`(렌더 1.5~2배)
+
+**세션과 서버 사이 진행 방법**
+- 이 세션은 서버에 접속할 수 없다. 사용자가 서버에서 명령을 실행하고 결과(화면 사진이나 텍스트 파일)를 보낸다. 명령은 항상 `cd /opt/news-clipper` 뒤에, `sudo`를 붙여 안내한다
+- 영상·오디오는 서버 밖으로 나오지 않는다. 대신 작은 JSON 결과를 받아 분석한다. 작업 번호(`<id>`, 작업 화면 주소의 숫자)를 받은 뒤:
+  - 작업·단계별 시간: `curl -s localhost:8080/api/jobs/<id> > job.json`
+  - 클립 구간·플래그: `curl -s localhost:8080/api/jobs/<id>/clips > clips.json`
+  - 정렬 상세(문장 시각, 판정): `sudo docker compose exec -T api cat /data/storage/jobs/<id>/analysis/alignment.json > alignment.json`
+  - 운영 지표: `curl -s "localhost:8080/api/admin/metrics?days=7" > metrics.json`
+  - 로그: `sudo docker compose logs --since 1h worker-align worker-media worker-ai > logs.txt`
+  - 화면 사진은 JSON을 읽기 어려우니 파일을 첨부로 받는다(사내 PC로 옮겨서)
+- 같은 날짜의 큐시트·원고는 세션에서 MARS-L API로 직접 받아 대조할 수 있다(키가 환경에 있다)
+- **파일럿 정답(9.5)**: 프레임은 서버에서만 볼 수 있어 세션에서 블라인드 정답을 만들 수 없다. 방법: (가) 사용자가 검수 화면에서 구간을 바로잡은 것을 정답으로 보고(관리 > 운영 지표의 경계 수정률, 클립의 `start_snap`/`end_snap`이 `manual`인 것) 고친 클립의 원래·고친 시각을 받아 원인을 찾는다, (나) 엄밀한 블라인드가 필요하면 사용자가 정렬 결과를 보기 전에 기사별 시작·끝 타임코드를 적어 둔다. 어느 쪽이었는지 결과에 기록한다
+- 정렬 상수를 바꾸면 골든셋 전체를 다시 돌려야 하는데 녹화본이 세션에 없다 → 서버에서 `eval/tools/score_alignment.py`를 돌리는 방법을 그때 정한다(서버 `/opt/news-clipper/eval`에 있고, `worker-align` 이미지에 모델이 있다)
 
 ### M9 남은 작업 가이드 (새 세션용, 2026-11-21 작성)
 
@@ -607,7 +641,7 @@ news-clipper/
 | M6 | 완료 | HD 원본 렌더 시간 확인 남음 |
 | M7 | 완료 | 운영 채널 한도·할당량 확인 남음 |
 | M8 | 완료 | 외부 알림은 하지 않음 |
-| M9 | 진행 중 | 9.1~9.4 완료. 파일럿(9.5)·운영 서버 배포(9.6) 남음 |
+| M9 | 진행 중 | 9.1~9.4 완료. 서버 설치됨(2026-11-30). 파일럿(9.5)·서버 확인(9.6) 남음 |
 | **남은 일정** | 파일럿·배포 | 녹화본·서버 정보를 받은 뒤 |
 
 ## 선행 준비물
@@ -618,4 +652,4 @@ news-clipper/
 - [ ] Anthropic API 키 (M4 실제 호출 확인용, 없으면 원고 기반 기본값으로 진행). 받을 때는 `request_credential`(호스트 `api.anthropic.com`, 헤더 `x-api-key`)
 - [x] YouTube 테스트 채널 + Google Cloud OAuth 클라이언트 (M7, 2026-11-21. "TV 및 입력 제한 기기" 유형)
 - [ ] YouTube API 할당량 증설·감사 신청 — 승인에 수 주가 걸릴 수 있어 **조기 신청**. 신청 전에 Cloud 콘솔의 실제 units 사용량과 운영 채널의 하루 업로드 개수 한도를 확인(spec 16-7)
-- [ ] 정렬 워커용 서버 사양 확인 (CPU 8코어, RAM 16GB 이상 권장)
+- [x] 정렬 워커용 서버 사양 확인 — Mac Pro(2013) Xeon 12코어·64GB, AVX2 없음(2026-11-30)

@@ -25,7 +25,7 @@ cp .env.example .env
 
 | 설정 | 값 |
 |---|---|
-| `POSTGRES_PASSWORD` | 새 비밀번호 |
+| `POSTGRES_PASSWORD` | 새 비밀번호. **영문자·숫자(`-`, `_`)만** — DB 접속 주소에 들어가서 `@ # / : ? %`가 있으면 migrate가 `failed to resolve host`로 실패한다. 특수문자 대신 길게(16자 이상) |
 | `ENABLE_DEV_ENDPOINTS` | `false` (더미 작업 버튼을 숨긴다) |
 | `NEWSROOM_PROVIDER`, `MARSL_API_KEY` | `marsl`, MARS-L 액세스 키 |
 | `PUBLISHER` | `youtube` |
@@ -44,6 +44,8 @@ docker run --rm python:3.12-slim sh -c "pip -q install cryptography && python -c
 docker compose up -d --build
 docker compose ps          # 모두 running(healthy), migrate는 exited (0)
 ```
+
+migrate가 실패하면 `docker compose logs migrate | tail -40`으로 원인을 본다. `failed to resolve host`는 비밀번호의 특수문자 때문이다. `POSTGRES_PASSWORD`를 바꿨는데 `password authentication failed`가 나오면 DB가 옛 비밀번호로 이미 만들어진 것이다: 처음 설치라 데이터가 없으면 `docker compose down -v`(볼륨을 지움) 뒤 다시 `up -d`, 운영 중이면 `docker compose exec postgres psql -U <사용자> -c "ALTER USER <사용자> PASSWORD '<새 비밀번호>'"`.
 
 http://서버주소:8080 이 열리면:
 
@@ -148,6 +150,10 @@ docker compose exec -T api sh -c 'cd "$STORAGE_ROOT" && tar xzf -' < /backup/new
 (`newsclipper`는 `.env`의 `POSTGRES_USER`·`POSTGRES_DB` 값으로 바꾼다.) 복원 뒤 원본이 없는 작업은 검수 화면 재생·렌더가 되지 않는다. 채널 토큰은 같은 `TOKEN_ENCRYPTION_KEY`일 때만 쓸 수 있다.
 
 ## 7. 로그와 점검
+
+`docker compose` 명령은 **설치 폴더(`/opt/news-clipper`)에서** 실행한다. 다른 폴더에서는 `no configuration file provided: not found`가 나온다. `sudo` 없이 쓰려면 `sudo usermod -aG docker $USER` 뒤 다시 로그인한다.
+
+오래된 CPU(예: Mac Pro 2013의 Ivy Bridge Xeon, AVX2 없음)에서도 돈다. 확인: `docker compose exec worker-align python -c "import torch; print(torch.__version__, torch.backends.cpu.get_cpu_capability())"` → 버전과 `DEFAULT`/`AVX2`가 나오면 정상(`Illegal instruction`이면 PyTorch 버전 문제). AVX2가 없으면 정렬이 느리므로 `.env`에 `ALIGN_THREADS=`코어 수에 가깝게(예: 12코어면 10), 렌더가 느리면 `RENDER_PRESET=veryfast`.
 
 ```bash
 docker compose logs -f api worker-publish     # JSON 한 줄씩
