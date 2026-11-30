@@ -25,7 +25,7 @@ cp .env.example .env
 
 | 설정 | 값 |
 |---|---|
-| `POSTGRES_PASSWORD` | 새 비밀번호 |
+| `POSTGRES_PASSWORD` | 새 비밀번호. **영문자·숫자(`-`, `_`)만** — DB 접속 주소에 들어가서 `@ # / : ? %`가 있으면 migrate가 `failed to resolve host`로 실패한다. 특수문자 대신 길게(16자 이상) |
 | `ENABLE_DEV_ENDPOINTS` | `false` (더미 작업 버튼을 숨긴다) |
 | `NEWSROOM_PROVIDER`, `MARSL_API_KEY` | `marsl`, MARS-L 액세스 키 |
 | `PUBLISHER` | `youtube` |
@@ -44,6 +44,8 @@ docker run --rm python:3.12-slim sh -c "pip -q install cryptography && python -c
 docker compose up -d --build
 docker compose ps          # 모두 running(healthy), migrate는 exited (0)
 ```
+
+migrate가 실패하면 `docker compose logs migrate | tail -40`으로 원인을 본다. `failed to resolve host`는 비밀번호의 특수문자 때문이다. `POSTGRES_PASSWORD`를 바꿨는데 `password authentication failed`가 나오면 DB가 옛 비밀번호로 이미 만들어진 것이다: 처음 설치라 데이터가 없으면 `docker compose down -v`(볼륨을 지움) 뒤 다시 `up -d`, 운영 중이면 `docker compose exec postgres psql -U <사용자> -c "ALTER USER <사용자> PASSWORD '<새 비밀번호>'"`.
 
 http://서버주소:8080 이 열리면:
 
