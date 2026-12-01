@@ -143,6 +143,7 @@ export const SNAP_LABEL: Record<string, string> = {
   silence: "무음",
   align: "정렬",
   next_item_cut: "다음 앵커 컷",
+  tail_cut: "장면 전환",
   manual: "수동",
 };
 

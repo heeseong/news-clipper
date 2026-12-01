@@ -587,3 +587,21 @@ def test_music_at_the_end_does_not_pull_the_last_brief(monkeypatch):
     assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
     monkeypatch.setattr(aligner, "SHORT_WINDOWS", ())
     assert aligner.Flag.LOW_CONFIDENCE in align_rundown(lp, items, [])[1].flags  # without them
+
+
+def test_partly_read_item_ends_at_the_cut_after_its_last_words():
+    """11-30 14번: the last read sentence's end was stretched 5 s over the silence after it; the cut
+    to the closing bumper in that silence ends the clip."""
+    lp, items, marks = _read([0, 1])
+    a = align_rundown(lp, items, [])[0]
+    assert a.unread == [2]
+    last = a.sentences[-1]
+    stretched = aligner.TimedSentence(last.index, last.sentence, last.onset, last.offset + 3.0, last.score)
+    a.sentences[-1] = stretched
+    cut = last.offset + 1.0  # inside the silence after the words
+    b = boundaries.decide_boundaries([a], {1}, set(), {1: items[0].planned_seconds}, [cut], [], lp, FPS)[0]
+    assert b.end_snap == "tail_cut" and b.end == pytest.approx(cut - 0.5 / FPS, abs=1e-3)
+    # A cut with words after it is not the end.
+    early = last.onset + 1.0
+    b = boundaries.decide_boundaries([a], {1}, set(), {1: items[0].planned_seconds}, [early], [], lp, FPS)[0]
+    assert b.end_snap == "align"

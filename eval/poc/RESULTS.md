@@ -339,3 +339,9 @@ sentence unread) 1091.3–1116.6 s, 15 rejected. The chunk change (METHOD_VERSIO
 harmless but was not the cause. Open: 13's lead was read as "지난 9일 KDC인프라와…" instead of
 "신안군이 KDC인프라와…", so its first matched word is at 1064.2 s; whether the clip start reaches back to
 the anchor cut (~1060 s) depends on the scene cuts (START_SNAP −3 s) — to check with job 4's scenes.
+
+With job 4's scene cuts and silences (`plan_clips` on the log-probs from 1050 s): 13 = 1063.43–1090.34 s
+(start at the cut 1063.40; the audio is silent 1060.1–1064.3 s, so nothing is cut off; end before 14's
+anchor cut), 14 = 1090.39–1113.90 s. 14's last read sentence was stretched to 1116.6 s over the silence
+(speech ends 1111.4 s, cut to the closing bumper at 1113.91 s): for SCRIPT_PARTIAL items a cut inside
+the last sentence with nothing said after it now ends the clip (`end_snap = tail_cut`).

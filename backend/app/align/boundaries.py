@@ -45,7 +45,7 @@ class ClipBoundary:
     start: float
     end: float
     start_snap: str  # scene | silence | align
-    end_snap: str  # next_item_cut | align
+    end_snap: str  # next_item_cut | align | tail_cut (a partly read item: the cut after its last words)
     lead_onset: float
     signoff_end: float
     flags: list[Flag] = field(default_factory=list)
@@ -141,6 +141,16 @@ def decide_boundaries(
                 or (a.order not in report_orders and silent_tail(signoff.offset, cut, nxt, lp))
             ):
                 end, end_snap = cut - 0.5 / fps, "next_item_cut"  # stop before the blended cut frame
+        if partial and end_snap == "align":
+            # The last read sentence's end is often stretched over the silence after it (11-30 14번:
+            # speech ends 1111.4 s, the cut to the closing bumper at 1113.9 s, aligned end 1116.6 s).
+            # A cut in that stretch with nothing said after it ends the clip.
+            tail_cuts = cut_arr[(cut_arr > signoff.onset) & (cut_arr < signoff.offset)]
+            for cut in tail_cuts[::-1]:
+                if lp.syllables_between(float(cut), signoff.offset) < GREETING_SYLLABLES:
+                    end, end_snap = float(cut) - 0.5 / fps, "tail_cut"
+                else:
+                    break
         # A brief's length is checked on its spoken part: the silent footage tail is not counted.
         measured_end = end if a.order in report_orders else min(end, signoff.offset + END_PAD)
         if not partial and duration_off(measured_end - start, planned.get(a.order)):
