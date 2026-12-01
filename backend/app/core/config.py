@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     align_model: str = "kresnik/wav2vec2-large-xlsr-korean"
     align_threads: int = 4
     align_chunk_seconds: float = 20.0
+    # Start the acoustic model right after the alignment audio, in parallel with the proxy (2026-12-01)
+    align_precompute: bool = True
 
     # Metadata (spec 5.7). The LLM only adds candidates; without it the script-based defaults are
     # used. "off" = no LLM, "fake" = deterministic suggestions from the script (dev, tests),

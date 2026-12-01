@@ -111,8 +111,17 @@ def test_job_rejects_unreadable_file(client, tmp_path):
 
 
 @needs_ffmpeg
-def test_upload_to_analysis(client, synthetic_video):
+def test_upload_to_analysis(client, synthetic_video, monkeypatch):
     """DoD: an uploaded recording goes through proxy, alignment audio and signal analysis."""
+    from app.align import acoustic
+
+    fake, runs = acoustic.compute_logprobs, []
+    monkeypatch.setattr(acoustic, "compute_logprobs", lambda *a, **kw: runs.append(1) or fake(*a, **kw))
+    from app.pipeline.tasks import precompute_logprobs
+
+    queued = []
+    send = precompute_logprobs.apply_async
+    monkeypatch.setattr(precompute_logprobs, "apply_async", lambda **kw: queued.append(kw) or send(**kw))
     program = client.post("/api/programs", json={"name": "뉴스데스크", "broadcast_time": "19:30:00"}).json()
     upload_id = upload_file(client, synthetic_video.path, "CT_V0001_20261104_1930.mp4")
 
@@ -131,6 +140,8 @@ def test_upload_to_analysis(client, synthetic_video):
     assert steps["proxy"] == steps["analyze"] == "SUCCEEDED"
     assert steps["newsroom"] == "SUCCEEDED"  # fake newsroom (synthetic fixtures)
     assert steps["align"] == "SUCCEEDED"  # silent fake model: every report needs a manual range
+    assert runs == [1]  # computed once, ahead by the analyze step's precompute; align used the cache
+    assert [q["queue"] for q in queued] == ["align"]
     # No clip has a range, so there is nothing to describe or picture yet (M5 sets ranges).
     assert {steps[s] for s in ("metadata", "thumbnails")} == {"SUCCEEDED"}
     assert job["status"] == "REVIEW_READY"
