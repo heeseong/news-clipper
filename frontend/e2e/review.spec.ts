@@ -171,4 +171,20 @@ test("an upload keeps going while the user looks at other pages", async ({ page,
   await expect(page.getByRole("link", { name: /작업 #\d+ 보기/ })).toBeVisible();
   await page.getByRole("button", { name: "다른 녹화본 올리기" }).click();
   await expect(page.getByRole("button", { name: "업로드 시작" })).toBeDisabled(); // no file chosen
+
+  // Deleting the job (2026-12-01): asks first, then back to the list without it.
+  const jobs = await (await request.get(`${API}/api/jobs`)).json();
+  const jobId: number = jobs.items[0].id;
+  await page.addInitScript(() => localStorage.setItem("news-clipper.reviewer", "E2E 검수자"));
+  await page.goto(`/jobs/${jobId}`);
+  await expect(page.getByText("검수 대기").first()).toBeVisible({ timeout: 60_000 });
+  const shots = process.env.E2E_SCREENSHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/job-delete.png` });
+  page.once("dialog", (d) => {
+    expect(d.message()).toContain(`작업 #${jobId}`);
+    void d.accept();
+  });
+  await page.getByRole("button", { name: "작업 삭제" }).click();
+  await expect(page).toHaveURL(/\/jobs$/);
+  expect((await request.get(`${API}/api/jobs/${jobId}`)).status()).toBe(404);
 });

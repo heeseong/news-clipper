@@ -1042,3 +1042,21 @@ label.inline {
 .upload-indicator + .reviewer {
   margin-left: 0.8rem;
 }
+
+/* Deleting a job (2026-12-01) */
+.btn-danger {
+  color: var(--error);
+  border-color: var(--error);
+  background: var(--surface);
+}
+.btn-danger:hover:not(:disabled) {
+  color: #fff;
+  background: var(--error);
+}
+.page-head .head-actions {
+  display: flex;
+  align-items: center;
+}
+.page-head .head-actions .btn {
+  margin-top: 0;
+}

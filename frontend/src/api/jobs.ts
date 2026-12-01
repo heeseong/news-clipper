@@ -87,6 +87,18 @@ export function useRetryStep(jobId: number) {
   });
 }
 
+export function useDeleteJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: number) =>
+      api.delete<{ id: number; clips: number; freed_bytes: number }>(`/api/jobs/${jobId}`),
+    onSuccess: (done) => {
+      qc.removeQueries({ queryKey: ["jobs", done.id] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+}
+
 export function usePrograms() {
   return useQuery({ queryKey: ["programs"], queryFn: () => api.get<Program[]>("/api/programs") });
 }
