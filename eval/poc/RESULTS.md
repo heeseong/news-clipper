@@ -271,9 +271,26 @@ the reviewer checks the ranges in the editor (plan.md M9 method (가)).
 - Cue sheet 2088756 (version 1): 22 items, all own R/S (4 reports incl. a pre-produced 데스크 대담, 18 briefs).
 - Items 1–12 ALIGNED with normal scores (median −2.3 … −3.5) and no duration mismatch; every range was
   set automatically (start: silence/scene, end: next item's anchor cut; 12 ends on its last sentence).
-- Items 13–22: the recording ends 70 s after item 12, against ~5 min of planned briefs → most likely
-  spare briefs that did not air (to confirm with the user). 13 and 14 were squeezed into the last 8 s
-  (scores −5.3, −9.9, LOW_CONFIDENCE + DURATION_MISMATCH) and 15–22 NOT_FOUND: none was cut automatically.
+- Items 13–22: the user confirmed **13 and 14 aired** (17:40–18:34), 15–22 did not (spare briefs).
+  13 and 14 were squeezed into the last 8 s (scores −5.3, −9.9, LOW_CONFIDENCE + DURATION_MISMATCH) and
+  15–22 NOT_FOUND: none was cut automatically, but 13 should have been.
+  - `eval/tools/hear.py` on the server (greedy transcript of the cached log-probs): 13 and 14 are clearly
+    heard at 17:40–18:08 and 18:10–18:33, then near silence to the end (18:50).
+  - Cause: log-probs are computed in 20 s chunks and the last chunk (1120–1130 s) was only 10 s of
+    near silence. The model normalises each input on its own, so that chunk came out flat (best
+    non-blank log-prob about −4 per frame against −15…−24 in the quiet frames just before) and
+    ctc-segmentation found it cheaper to put item 13's text there than on its speech. Reproduced in
+    the session with the server's log-probs from 1050 s (`lp1_tail.npz`): window ending ≤ 1120 s →
+    13 at 1064–1091 s, window ending past 1120 s → 1122–1130 s exactly as on the server.
+  - Fix (`align/acoustic.py`, METHOD_VERSION 2): the last chunk reaches back so the model always hears a
+    full chunk; caches made by the old method are recomputed. Simulated by giving the tail the values of
+    the quiet frames before it: 13 aligns at 1064.2–1090.8 s (median −3.74, plausible), 14 stays
+    LOW_CONFIDENCE (median −6.35) because the anchor read it differently from the script — skipped
+    "강진군 282곳, 진도군 102곳" and the whole third sentence — so its unread sentence lands in silence
+    (−10.1). That is the rule (script ≠ broadcast → reviewer sets the range). To check on the server
+    after deploying: re-run the align step of job 1.
+  - Golden set: only the last < 20 s of each recording changes (after the closing), so item
+    boundaries are not expected to move; not re-run (recordings not in the session).
 - Script parsing found two problems, fixed in `newsroom/script_parser.py` (2026-12-01):
   - Item 1 (리포트) has no ◀리포트▶ marker: the reporter's text follows "박영훈 기자가 취재했습니다."
     directly, so it was a brief (brief thumbnail). Now: with ◀앵커▶ but no ◀리포트▶, everything after

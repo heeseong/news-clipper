@@ -21,6 +21,7 @@ class LogProbs:
     offset: float  # time of frame 0 (seconds from file start)
     vocab: list[str]  # token for each column
     blank: int  # CTC blank (pad) column
+    method: int = 1  # acoustic.METHOD_VERSION that computed it (files without the key: 1)
 
     @property
     def duration(self) -> float:
@@ -62,6 +63,7 @@ class LogProbs:
                 offset_sec=self.offset,
                 vocab=np.array(self.vocab),
                 pad_id=self.blank,
+                method=self.method,
             )
         tmp.replace(path)
 
@@ -75,4 +77,5 @@ class LogProbs:
             offset=float(z["offset_sec"]),
             vocab=[str(v) for v in z["vocab"]],
             blank=int(z["pad_id"]),
+            method=int(z["method"]) if "method" in z.files else 1,
         )

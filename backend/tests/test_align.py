@@ -438,3 +438,48 @@ def test_brief_end_stays_when_something_is_said_before_the_cut():
     lp = LogProbs(lpz, b.lp.frame_sec, 0.0, b.lp.vocab, b.lp.blank)
     assert not boundaries.silent_tail(b.ends[2], b.cuts[2], b.starts[3], lp)
     assert boundaries.silent_tail(b.ends[2], b.cuts[2], b.starts[3], b.lp)
+
+
+def test_chunk_spans_feed_the_last_chunk_at_full_length():
+    """11-30 뉴스데스크: a short quiet last chunk came out flat and pulled items 13-14 to the end."""
+    from app.align.acoustic import chunk_spans
+
+    sr, step, ctx = 16000, 20 * 16000, 16000
+    n = int(1130.03 * sr)
+    spans = chunk_spans(n, step, ctx)
+    # every chunk is run on the same length of audio, the last one included
+    assert {hi - lo for _, lo, hi in spans[1:]} == {step + 2 * ctx}
+    i, lo, hi = spans[-1]
+    assert (i, hi) == (1120 * sr, n) and lo == n - step - 2 * ctx
+    # the new samples of each chunk follow on without gaps
+    assert [i for i, _, _ in spans] == list(range(0, n, step))
+    assert all(lo <= i < hi for i, lo, hi in spans)
+    # audio shorter than one chunk: from the start
+    assert chunk_spans(5 * sr, step, ctx) == [(0, 0, 5 * sr)]
+
+
+def test_logprobs_cache_records_the_method(tmp_path):
+    from app.align.acoustic import METHOD_VERSION
+
+    lp = LogProbs(lpz=np.zeros((3, 2), np.float32), frame_sec=0.02, offset=0.0, vocab=["<pad>", "가"], blank=0)
+    lp.method = METHOD_VERSION
+    lp.save(tmp_path / "new.npz")
+    assert LogProbs.load(tmp_path / "new.npz").method == METHOD_VERSION
+    # files written before the key existed
+    np.savez_compressed(
+        tmp_path / "old.npz", lpz=lp.lpz, frame_sec=0.02, offset_sec=0.0, vocab=np.array(lp.vocab), pad_id=0
+    )
+    assert LogProbs.load(tmp_path / "old.npz").method == 1 < METHOD_VERSION
+
+
+def test_cache_from_an_older_method_is_recomputed(aligned_job):
+    """logprobs.npz made before METHOD_VERSION 2 (e.g. the 11-30 job) is computed again."""
+    job_id, b, _ = aligned_job
+    files = JobFiles(job_id)
+    stale = LogProbs(b.lp.lpz, b.lp.frame_sec, 0.0, b.lp.vocab, b.lp.blank, method=1)
+    stale.save(files.logprobs)
+    tasks.start_job(job_id)  # conftest's model hears nothing
+    assert LogProbs.load(files.logprobs).method >= 2
+    with session_scope() as s:
+        items = s.query(Rundown).filter_by(job_id=job_id).one().items
+        assert {i.align_status for i in items if i.item_no in (1, 2, 3)} == {"NOT_FOUND"}

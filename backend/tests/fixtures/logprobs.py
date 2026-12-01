@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from app.align.acoustic import METHOD_VERSION
 from app.align.korean_text import to_spoken_hangul
 from app.align.logprobs import LogProbs
 
@@ -47,7 +48,8 @@ def speech_logprobs(duration: float, speech: list[tuple[float, str]], vocab: lis
                 t += SYLLABLE
             # Word gap: blank (ctc-segmentation maps the `|` separator to blank).
             t += GAP
-    return LogProbs(lpz=lpz, frame_sec=FRAME, offset=0.0, vocab=vocab, blank=index[BLANK])
+    # As the current acoustic model computes it (a cache with an older method is recomputed)
+    return LogProbs(lpz=lpz, frame_sec=FRAME, offset=0.0, vocab=vocab, blank=index[BLANK], method=METHOD_VERSION)
 
 
 def spoken_seconds(text: str) -> float:
