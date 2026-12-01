@@ -259,3 +259,30 @@ Follow-up (user decision): a brief now also ends at the next anchor cut when it 
 its length check stops at the last sentence + 0.4 s. Reports keep the ±3 s rule. Re-scored: reports
 10/10 on 11-16 and 11-19 (unchanged); 11-19 S12 now ends on the next anchor cut (1165.213 s,
 S13 starts at 1165.263 s). S13 still ends at its last sentence + 0.4 s because item 14 was not aligned.
+
+## 2026-11-30 뉴스데스크 (production server, first HD run, not blind)
+
+First recording on the production server (Mac Pro 2013, Ivy Bridge, no AVX2; `ALIGN_THREADS=10`):
+`20261130_뉴스데스크 녹화(…).mxf`, 1080i 29.97, 18:50, 7.9 GB. No ground truth was written beforehand;
+the reviewer checks the ranges in the editor (plan.md M9 method (가)).
+
+- Times: proxy + scenes 4:13, alignment audio 7.6 s, cue sheet 0.6 s, alignment 10:36 (includes the
+  first download of the 1.2 GB model), metadata 0.4 s, thumbnails 2:27 → review ready 17:16 after upload.
+- Cue sheet 2088756 (version 1): 22 items, all own R/S (4 reports incl. a pre-produced 데스크 대담, 18 briefs).
+- Items 1–12 ALIGNED with normal scores (median −2.3 … −3.5) and no duration mismatch; every range was
+  set automatically (start: silence/scene, end: next item's anchor cut; 12 ends on its last sentence).
+- Items 13–22: the recording ends 70 s after item 12, against ~5 min of planned briefs → most likely
+  spare briefs that did not air (to confirm with the user). 13 and 14 were squeezed into the last 8 s
+  (scores −5.3, −9.9, LOW_CONFIDENCE + DURATION_MISMATCH) and 15–22 NOT_FOUND: none was cut automatically.
+- Script parsing found two problems, fixed in `newsroom/script_parser.py` (2026-12-01):
+  - Item 1 (리포트) has no ◀리포트▶ marker: the reporter's text follows "박영훈 기자가 취재했습니다."
+    directly, so it was a brief (brief thumbnail). Now: with ◀앵커▶ but no ◀리포트▶, everything after
+    the intro is the report when a sign-off follows (warning `REPORT_MARKER_MISSING`).
+  - CG directives the prefix pattern missed: `통c.g]`, `통c/g]`, `c g]`, `반투명 CG]` (space), `그래픽1]`,
+    and the closing `]` at the end of a CG block. They were read as "씨지" syllables (item 4's lowest
+    sentence score, −4.67, is one of them).
+  - Golden set impact, checked by parsing every 뉴스데스크/뉴스투데이 script of the golden dates with the
+    old and new parser (MARS-L API): sentence text changes only in 11-05 ND #5 (`반투명 CG]` removed) and
+    11-19 ND #4 (`c g]`), #5 (`그래픽1]`, `그래픽2]`) — non-spoken prefixes inside the report body, not the
+    lead or the sign-off that set the boundaries. Report section inferred for 11-19 ND #4, 11-16 NT #2,
+    11-19 NT #3 (all reports). The golden set was **not** re-run (recordings not in the session).
