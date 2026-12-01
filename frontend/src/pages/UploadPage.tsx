@@ -1,120 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import * as tus from "tus-js-client";
+import { Link } from "react-router-dom";
 
-import { ApiError } from "../api/client";
-import { useCreateJob, useCreateProgram, usePrograms } from "../api/jobs";
+import { useCreateProgram, usePrograms } from "../api/jobs";
 import { RundownPreview } from "../components/RundownPreview";
-import { formatBytes, todayKst } from "../labels";
-
-const ACCEPT = [".mp4", ".mov", ".mxf", ".mkv", ".ts"];
-const CHUNK_SIZE = 50 * 1024 * 1024; // nginx accepts 100 MB per request
-
-type Phase = "idle" | "uploading" | "paused" | "creating" | "error";
-
-interface Progress {
-  sent: number;
-  total: number;
-  speed: number | null; // bytes/s
-}
+import { formatBytes } from "../labels";
+import { ACCEPT, useUpload } from "../upload/state";
 
 export function UploadPage() {
-  const navigate = useNavigate();
   const programs = usePrograms();
-  const createJob = useCreateJob();
-
-  const [file, setFile] = useState<File | null>(null);
-  const [programId, setProgramId] = useState<number | null>(null);
-  const [broadcastDate, setBroadcastDate] = useState(todayKst());
-  const [cueSheetId, setCueSheetId] = useState<number | null>(null); // picked by hand; null = automatic
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [resumed, setResumed] = useState(false);
-  const uploadRef = useRef<tus.Upload | null>(null);
-  const samples = useRef<{ t: number; bytes: number }[]>([]);
+  const {
+    file,
+    programId,
+    setProgramId,
+    broadcastDate,
+    setBroadcastDate,
+    cueSheetId,
+    setCueSheetId,
+    phase,
+    progress,
+    error,
+    resumed,
+    jobId,
+    chooseFile,
+    start,
+    pause,
+    resume,
+    reset,
+  } = useUpload();
 
   // Pick the first program by default once loaded.
   useEffect(() => {
     if (programId === null && programs.data?.length) setProgramId(programs.data[0].id);
-  }, [programs.data, programId]);
-
-  // Stop an in-flight upload when leaving the page (it can be resumed later).
-  useEffect(() => () => void uploadRef.current?.abort(), []);
+  }, [programs.data, programId, setProgramId]);
 
   const busy = phase === "uploading" || phase === "creating";
-
-  const chooseFile = (f: File | null) => {
-    if (busy) return;
-    setError(null);
-    if (f && !ACCEPT.some((ext) => f.name.toLowerCase().endsWith(ext))) {
-      setError(`지원하지 않는 형식입니다: ${f.name} (가능: ${ACCEPT.join(", ")})`);
-      return;
-    }
-    setFile(f);
-    setProgress(null);
-    setPhase("idle");
-  };
-
-  const finish = (uploadUrl: string) => {
-    const uploadId = uploadUrl.split("/").pop()!;
-    setPhase("creating");
-    createJob.mutate(
-      { upload_id: uploadId, program_id: programId, broadcast_date: broadcastDate, cue_sheet_id: cueSheetId },
-      {
-        onSuccess: (job) => navigate(`/jobs/${job.id}`),
-        onError: (e) => {
-          setPhase("error");
-          setError(`작업을 만들지 못했습니다: ${e instanceof ApiError ? e.message : String(e)}`);
-        },
-      },
-    );
-  };
-
-  const start = async () => {
-    if (!file) return;
-    setError(null);
-    samples.current = [];
-    const upload = new tus.Upload(file, {
-      endpoint: "/api/uploads",
-      chunkSize: CHUNK_SIZE,
-      retryDelays: [0, 1000, 3000, 5000, 10000, 20000],
-      metadata: { filename: file.name, filetype: file.type || "application/octet-stream" },
-      removeFingerprintOnSuccess: true,
-      onProgress: (sent, total) => {
-        const now = performance.now();
-        const buf = samples.current;
-        buf.push({ t: now, bytes: sent });
-        while (buf.length > 2 && now - buf[0].t > 10_000) buf.shift(); // 10 s window
-        const first = buf[0];
-        const speed = now > first.t ? ((sent - first.bytes) / (now - first.t)) * 1000 : null;
-        setProgress({ sent, total, speed });
-      },
-      onSuccess: () => finish(upload.url!),
-      onError: (e) => {
-        setPhase("error");
-        setError(`업로드가 실패했습니다: ${e.message}. 다시 시작하면 이어서 올립니다.`);
-      },
-    });
-    uploadRef.current = upload;
-    // Same file uploaded before (interrupted)? Continue where it stopped.
-    const previous = await upload.findPreviousUploads();
-    setResumed(previous.length > 0);
-    if (previous.length > 0) upload.resumeFromPreviousUpload(previous[0]);
-    setPhase("uploading");
-    upload.start();
-  };
-
-  const pause = async () => {
-    await uploadRef.current?.abort();
-    setPhase("paused");
-  };
-
-  const resume = () => {
-    samples.current = [];
-    setPhase("uploading");
-    uploadRef.current?.start();
-  };
+  const locked = busy || phase === "paused" || phase === "done";
 
   const pct = progress && progress.total > 0 ? (progress.sent / progress.total) * 100 : 0;
   const eta =
@@ -126,7 +46,9 @@ export function UploadPage() {
         <h1>녹화본 업로드</h1>
       </div>
 
-      <DropZone file={file} disabled={busy || phase === "paused"} onFile={chooseFile} />
+      {busy && <p className="muted small">업로드는 다른 화면으로 옮겨 가도 계속됩니다. 브라우저 탭을 닫거나 새로 고치면 멈춥니다.</p>}
+
+      <DropZone file={file} disabled={locked} onFile={chooseFile} />
 
       <div className="form-row">
         <label>
@@ -137,7 +59,7 @@ export function UploadPage() {
               setProgramId(id);
               setCueSheetId(null);
             }}
-            disabled={busy}
+            disabled={locked}
           />
         </label>
         <label>
@@ -149,7 +71,7 @@ export function UploadPage() {
               setBroadcastDate(e.target.value);
               setCueSheetId(null);
             }}
-            disabled={busy}
+            disabled={locked}
             required
           />
         </label>
@@ -160,7 +82,7 @@ export function UploadPage() {
         date={broadcastDate}
         value={cueSheetId}
         onChange={setCueSheetId}
-        disabled={busy || phase === "paused"}
+        disabled={locked}
         missingHint="업로드는 할 수 있습니다. 작업은 '큐시트 대기' 상태로 기다리고, 큐시트가 등록된 뒤 작업 화면에서 다시 조회합니다."
       />
 
@@ -197,6 +119,16 @@ export function UploadPage() {
           </button>
         )}
         {phase === "creating" && <span className="muted">영상을 확인하고 작업을 만드는 중…</span>}
+        {phase === "done" && jobId !== null && (
+          <>
+            <Link className="btn btn-primary" to={`/jobs/${jobId}`}>
+              작업 #{jobId} 보기
+            </Link>
+            <button className="btn" onClick={reset}>
+              다른 녹화본 올리기
+            </button>
+          </>
+        )}
       </div>
     </section>
   );

@@ -142,3 +142,33 @@ test("upload a recording, set a clip's range, fill in the review, approve it and
   await expect(page.getByText("자동 검출률")).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/admin-metrics.png`, fullPage: true });
 });
+
+test("an upload keeps going while the user looks at other pages", async ({ page, request }) => {
+  const file = syntheticRecording();
+  await request.post(`${API}/api/programs`, { data: { name: "뉴스데스크" } });
+  // Slow the chunks down so the upload is still running when the user leaves the page.
+  await page.route("**/api/uploads/**", async (route) => {
+    if (route.request().method() === "PATCH") await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  });
+  await page.goto("/upload");
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.locator('input[type="date"]').fill("2026-11-04");
+  await page.getByRole("button", { name: "업로드 시작" }).click();
+
+  // In-app navigation (not a reload): the top bar shows the upload, which goes on to the end.
+  await page.getByRole("navigation").getByRole("link", { name: "작업", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs$/);
+  await expect(page.locator(".upload-indicator")).toContainText(/업로드 중|작업 만드는 중/);
+  const done = page.locator(".upload-indicator.done");
+  await expect(done).toContainText(/업로드 완료: 작업 #\d+/, { timeout: 120_000 });
+  await expect(page).toHaveURL(/\/jobs$/); // not taken away from the page the user is on
+  await done.click();
+  await expect(page).toHaveURL(/\/jobs\/\d+$/);
+
+  // Back on the upload page: the finished upload links to its job and can start over.
+  await page.getByRole("navigation").getByRole("link", { name: "녹화본 올리기" }).click();
+  await expect(page.getByRole("link", { name: /작업 #\d+ 보기/ })).toBeVisible();
+  await page.getByRole("button", { name: "다른 녹화본 올리기" }).click();
+  await expect(page.getByRole("button", { name: "업로드 시작" })).toBeDisabled(); // no file chosen
+});
