@@ -32,8 +32,13 @@ from .models import (
 )
 
 MARKER_RE = re.compile(r"◀\s*([^◀▶]*?)\s*▶")
-# Directive prefixes glued to the start of a line, e.g. "통CG]", "반투명CG]".
-DIRECTIVE_PREFIX_RE = re.compile(r"^(?:[^\s\]◀]{0,6}CG\]\s*)+")
+# Directive prefixes at the start of a line, e.g. "통CG]", "반투명CG]", "반투명 CG]", "통c.g]",
+# "통c/g]", "c g]" (11-30, 11-19: lowercase and separators are common), "그래픽1]", "자막]".
+DIRECTIVE_PREFIX_RE = re.compile(
+    r"^(?:[^\s\]◀]{0,6}\s?(?:C\s?[./]?\s?G|그래픽|자막)\s?\d*\s*\]\s*)+", re.IGNORECASE
+)
+# "]" that closes a CG block at the end of its text ("…늘었습니다.]"): not spoken
+STRAY_CLOSE_RE = re.compile(r"\]")
 DIRECTIVE_ONLY_RE = re.compile(
     r"^(?:\(?\s*(?:CG|화면전환|자막|그래픽)\s*\)?|/+|\+|\[[^\]]*\]\s*\S{0,6})$", re.IGNORECASE
 )
@@ -72,6 +77,8 @@ def parse_script(content: str | None, memo: str | None = None) -> ParsedScript:
 
     segments = _segment(content, structured, warnings)
     sentences = _to_sentences(segments, structured, warnings)
+    if structured:
+        sentences = _infer_report_section(sentences, warnings)
 
     signoff_reporter = None
     for s in sentences:
@@ -202,6 +209,25 @@ def _to_sentences(segments: list[_Segment], structured: bool, warnings: list[str
     return sentences
 
 
+def _infer_report_section(sentences: list[Sentence], warnings: list[str]) -> list[Sentence]:
+    """A report written without ◀리포트▶: the anchor lead ends with "○○○ 기자가 취재했습니다." and the
+    reporter's text follows straight on, ending with the sign-off (11-30 뉴스데스크 1번). Everything
+    after the intro is the report. Needs both the intro and a later sign-off, so a brief stays a brief."""
+    if any(s.section == Section.REPORT for s in sentences):
+        return sentences
+    intro = next((i for i, s in enumerate(sentences) if s.kind == SentenceKind.INTRO), None)
+    if intro is None or intro + 1 >= len(sentences):
+        return sentences
+    if not any(s.kind == SentenceKind.SIGNOFF for s in sentences[intro + 1 :]):
+        return sentences
+    warnings.append("REPORT_MARKER_MISSING")
+    out = sentences[: intro + 1]
+    for s in sentences[intro + 1 :]:
+        kind = SentenceKind.NARRATION if s.kind == SentenceKind.ANCHOR else s.kind
+        out.append(s.model_copy(update={"section": Section.REPORT, "kind": kind}))
+    return out
+
+
 def clean_spoken(text: str) -> str:
     """Remove non-spoken annotations from a line of script text."""
     prev = None
@@ -209,6 +235,7 @@ def clean_spoken(text: str) -> str:
         prev, text = text, PAREN_RE.sub(" ", text)
     text = SUPER_RE.sub(" ", text)
     text = BRACKET_RE.sub(" ", text)
+    text = STRAY_CLOSE_RE.sub(" ", text)
     text = SLASH_RE.sub(" ", text)
     text = re.sub(r"\s+([.,?!])", r"\1", text)
     text = re.sub(r"\s+", " ", text)

@@ -342,3 +342,48 @@ def test_real_api_formatting_quirks():
                             "article": {**API_REPORT["article"], "articleTitle": f"{prefix}조선소 사고"}})
         assert brief.title.clean == "조선소 사고" and brief.title.station is None and brief.source is None
     assert clean_title("광주)기대 뒤집은 KIA").station == "광주"
+
+
+def test_cg_directive_variants_removed():
+    """11-30 뉴스데스크: lowercase CG with separators, a space before CG, a closing "]" at the end."""
+    content = (
+        "◀ 리포트 ▶\n\n통c.g]시기에 맞춰 장비가 투입됐습니다.\n생산비는 늘었습니다.]\n\n"
+        "통c/g] 대파 가격도 떨어졌습니다.]\n\nc g] 완도의 사정이 더 심각합니다.\n\n"
+        "반투명 CG] 국비 용역부터 추진합니다.\n\n그래픽1] 소비액이 늘었습니다.\n\nMBC뉴스 홍길동입니다."
+    )
+    texts = [s.text for s in parse_script(content).sentences]
+    assert texts == [
+        "시기에 맞춰 장비가 투입됐습니다.",
+        "생산비는 늘었습니다.",
+        "대파 가격도 떨어졌습니다.",
+        "완도의 사정이 더 심각합니다.",
+        "국비 용역부터 추진합니다.",
+        "소비액이 늘었습니다.",
+        "MBC뉴스 홍길동입니다.",
+    ]
+
+
+def test_report_without_report_marker():
+    """11-30 뉴스데스크 1번: the reporter's text follows the intro with no ◀리포트▶ marker."""
+    content = (
+        "◀ 앵 커 ▶\n\n농촌의 성적표는 초라합니다.\n박영훈 기자가 취재했습니다.\n\n\n\n"
+        "배추밭 앞에 섰습니다.\n\n◀ INT ▶ 박용희 *농민*\n“배추만 심는 거예요.”\n\n"
+        "반복되고 있습니다.\n\nmbc뉴스 박영훈입니다."
+    )
+    sc = parse_script(content)
+    assert [s.section for s in sc.sentences] == [Section.LEAD] * 2 + [Section.REPORT] * 4
+    assert [s.kind for s in sc.report] == [
+        SentenceKind.NARRATION,
+        SentenceKind.INTERVIEW,
+        SentenceKind.NARRATION,
+        SentenceKind.SIGNOFF,
+    ]
+    assert sc.signoff_reporter == "박영훈"
+    assert "REPORT_MARKER_MISSING" in sc.warnings
+    assert "NO_REPORT_SECTION" not in sc.warnings
+
+
+def test_anchor_only_script_with_intro_but_no_signoff_stays_lead():
+    sc = parse_script("◀ 앵커 ▶\n리드입니다.\n홍길동 기자가 보도합니다.\n이어지는 말입니다.")
+    assert all(s.section == Section.LEAD for s in sc.sentences)
+    assert "NO_REPORT_SECTION" in sc.warnings
