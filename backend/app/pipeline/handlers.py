@@ -191,13 +191,16 @@ def _recheck_edition(job_id: int) -> None:
 
 
 def load_logprobs(ctx: StepContext, files: JobFiles) -> LogProbs:
-    """Cached in analysis/logprobs.npz; recomputed when align.wav is newer."""
+    """Cached in analysis/logprobs.npz; recomputed when align.wav is newer or the cache was made by
+    an older method (acoustic.METHOD_VERSION)."""
     s = get_settings()
     if not files.align_audio.exists():
         raise StepError("정렬용 오디오(align.wav)가 없습니다")
     cache = files.logprobs
     if cache.exists() and cache.stat().st_mtime >= files.align_audio.stat().st_mtime:
-        return LogProbs.load(cache)
+        cached = LogProbs.load(cache)
+        if cached.method >= acoustic.METHOD_VERSION:
+            return cached
     try:
         lp = acoustic.compute_logprobs(
             files.align_audio,

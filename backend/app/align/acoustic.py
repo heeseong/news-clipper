@@ -66,7 +66,27 @@ def silent(wav: Path) -> LogProbs:
     vocab = ["<pad>", "|", *"가나다라마바사아자차카타파하"]
     lpz = np.full((max(1, int(round(seconds / frame))), len(vocab)), -12.0, dtype=np.float32)
     lpz[:, 0] = -0.05
-    return LogProbs(lpz=lpz, frame_sec=frame, offset=0.0, vocab=vocab, blank=0)
+    return LogProbs(lpz=lpz, frame_sec=frame, offset=0.0, vocab=vocab, blank=0, method=METHOD_VERSION)
+
+
+# Bump when the computation changes so cached logprobs.npz files are recomputed (pipeline/handlers.py).
+# 2 (2026-12-01): the last chunk is fed at full length (chunk_spans).
+METHOD_VERSION = 2
+
+
+def chunk_spans(n: int, step: int, ctx: int) -> list[tuple[int, int, int]]:
+    """(i, lo, hi) per chunk: frames for samples [i, i + step) are taken from the model run on [lo, hi).
+
+    The model normalises each input on its own, so a short, mostly quiet last chunk comes out flat
+    (every syllable looks fairly likely) and the aligner dumps text there: 11-30 뉴스데스크, the last
+    10 s after the closing pulled items 13 and 14 off their speech. The last chunk therefore reaches
+    back so the model always hears a full chunk."""
+    spans = []
+    for i in range(0, n, step):
+        hi = min(n, i + step + ctx)
+        lo = max(0, min(i - ctx, hi - step - 2 * ctx))
+        spans.append((i, lo, hi))
+    return spans
 
 
 def compute_logprobs(
@@ -97,8 +117,7 @@ def compute_logprobs(
         audio = audio.mean(axis=1)
     step, ctx = int(chunk_seconds * sr), int(context_seconds * sr)
     parts: list[np.ndarray] = []
-    for i in range(0, len(audio), step):
-        lo, hi = max(0, i - ctx), min(len(audio), i + step + ctx)
+    for i, lo, hi in chunk_spans(len(audio), step, ctx):
         x = processor(audio[lo:hi], sampling_rate=sr, return_tensors="pt").input_values
         with torch.inference_mode():
             lp = torch.log_softmax(model(x).logits[0], dim=-1).numpy()
@@ -111,4 +130,11 @@ def compute_logprobs(
     lpz = np.concatenate(parts) if parts else np.zeros((0, 1), dtype=np.float32)
     vocab = [k for k, _ in sorted(processor.tokenizer.get_vocab().items(), key=lambda kv: kv[1])]
     frame_sec = len(audio) / sr / max(1, lpz.shape[0])
-    return LogProbs(lpz=lpz, frame_sec=frame_sec, offset=0.0, vocab=vocab, blank=processor.tokenizer.pad_token_id)
+    return LogProbs(
+        lpz=lpz,
+        frame_sec=frame_sec,
+        offset=0.0,
+        vocab=vocab,
+        blank=processor.tokenizer.pad_token_id,
+        method=METHOD_VERSION,
+    )

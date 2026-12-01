@@ -133,6 +133,7 @@ export const CLIP_FLAG_LABEL: Record<string, string> = {
   NOT_FOUND: "녹화본에 없음",
   LEAD_ONSET_IN_SILENCE: "리드 시작 보정",
   NO_SIGNOFF: "사인오프 없음",
+  SCRIPT_PARTIAL: "원고 일부 안 읽음",
   NO_SCRIPT: "원고 없음",
   OVERLAP: "구간 겹침",
 };

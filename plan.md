@@ -533,7 +533,7 @@ news-clipper/
 - 확인 완료: 모든 서비스 기동, `curl localhost:8080/readyz` → database·redis `ok`, `worker-align`에서 `torch 2.15.0+cpu`, CPU capability `DEFAULT`(AVX2 경로 없음 — 정렬이 최신 CPU보다 느린 이유, 동작은 함)
 - 권장한 설정: `.env`에 `ALIGN_THREADS=10` 추가 후 `sudo docker compose up -d`. **적용했는지는 확인 전.** 서버 `.env`의 나머지 값(`NEWSROOM_PROVIDER=marsl`인지, `PUBLISHER`, `LLM_PROVIDER` 등)도 사용자에게 확인할 것
 
-**첫 HD 녹화본 (2026-12-01, 작업 #1 = 11-30 뉴스데스크, 18:50 1080i MXF)**: 업로드 → 검수 가능 17분 16초(프록시 4:13, 정렬 10:36 — 모델 다운로드 포함, 썸네일 2:27). 1~12번 자동 구간, 13~22번은 녹화본에 없음(방송 안 된 예비 단신으로 보임 — 사용자 확인 전). 원고 파서 문제 2건(◀리포트▶ 없는 리포트, `통c.g]`류 CG 표시)을 고침. 자세한 것은 `eval/poc/RESULTS.md` 11-30 절. 프로그램 등록 완료(1 = 뉴스투데이 07:10, 2 = 뉴스데스크 19:30). 뉴스투데이 11-30 큐시트는 07:20 시작이었다(가까운 시각으로 매칭되므로 문제없음)
+**첫 HD 녹화본 (2026-12-01, 작업 #1 = 11-30 뉴스데스크, 18:50 1080i MXF)**: 업로드 → 검수 가능 17분 16초(프록시 4:13, 정렬 10:36 — 모델 다운로드 포함, 썸네일 2:27). 1~12번 자동 구간. 13·14번은 방송됐는데 놓침(15~22번은 실제로 방송 안 됨, 사용자 확인) — 원인은 녹화본 끝의 짧은 마지막 정렬 조각(정규화로 확률이 흐려짐), `acoustic.chunk_spans`로 고침(캐시 자동 재계산). 14번은 앵커가 원고와 다르게 읽어(문장 생략) 수동 지정이 맞음. 원고 파서 문제 2건(◀리포트▶ 없는 리포트, `통c.g]`류 CG 표시)을 고침. 자세한 것은 `eval/poc/RESULTS.md` 11-30 절. 프로그램 등록 완료(1 = 뉴스투데이 07:10, 2 = 뉴스데스크 19:30). 뉴스투데이 11-30 큐시트는 07:20 시작이었다(가까운 시각으로 매칭되므로 문제없음)
 
 **아직 안 한 것 (다음 세션에서 이어서)**
 1. 관리 > 프로그램: `뉴스데스크`, `뉴스투데이` 추가(뉴스투데이의 전날 방송분 제외 = `뉴스데스크`), 방송 시각
@@ -550,6 +550,8 @@ news-clipper/
   - 정렬 상세(문장 시각, 판정): `sudo docker compose exec -T api cat /data/storage/jobs/<id>/analysis/alignment.json > alignment.json`
   - 운영 지표: `curl -s "localhost:8080/api/admin/metrics?days=7" > metrics.json`
   - 로그: `sudo docker compose logs --since 1h worker-align worker-media worker-ai > logs.txt`
+  - 모델이 들은 내용(구간별 음량·탐욕 디코딩 글자, 2026-12-01): `sudo docker compose exec -T worker-align python - <id> <시작초> [끝초] [간격] < eval/tools/hear.py`
+  - 정렬 확률 일부(세션에서 정렬 재현용, 수십 MB): worker-align에서 `logprobs.npz`를 잘라 `/tmp`에 저장 → `sudo docker compose cp worker-align:/tmp/… .`
   - 화면 사진은 JSON을 읽기 어려우니 파일을 첨부로 받는다(사내 PC로 옮겨서)
 - 같은 날짜의 큐시트·원고는 세션에서 MARS-L API로 직접 받아 대조할 수 있다(키가 환경에 있다)
 - **파일럿 정답(9.5)**: 프레임은 서버에서만 볼 수 있어 세션에서 블라인드 정답을 만들 수 없다. 방법: (가) 사용자가 검수 화면에서 구간을 바로잡은 것을 정답으로 보고(관리 > 운영 지표의 경계 수정률, 클립의 `start_snap`/`end_snap`이 `manual`인 것) 고친 클립의 원래·고친 시각을 받아 원인을 찾는다, (나) 엄밀한 블라인드가 필요하면 사용자가 정렬 결과를 보기 전에 기사별 시작·끝 타임코드를 적어 둔다. 어느 쪽이었는지 결과에 기록한다
