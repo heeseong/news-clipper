@@ -528,6 +528,8 @@ news-clipper/
 - `docker compose up -d --build`: 이미지 빌드 약 6분(372초)
 - migrate 실패: `POSTGRES_PASSWORD`에 `#`·`@`가 있어서 DB 접속 주소가 깨짐(`failed to resolve host '#@postgres'`) → 영문·숫자 비밀번호로 바꾸고 `docker compose down -v` 뒤 다시 `up -d` → 정상. `.env.example`과 `docs/deploy.md`에 적어 둠
 - `docker compose` 명령을 홈 폴더에서 실행해 `no configuration file provided`가 나옴 → `/opt/news-clipper`에서 실행해야 한다
+- 2026-12-01: 서버 `.env` 정리 — `NEWSROOM_PROVIDER=fake`였음 → `marsl`, `MARSL_API_KEY`가 주석(`# `) 상태였음 → 해제, `TOKEN_ENCRYPTION_KEY`에 Google 시크릿을 잘못 넣었음 → 새 Fernet 키 생성, 시크릿은 `GOOGLE_CLIENT_SECRET`로. `ALIGN_THREADS=10` 적용 확인. `LLM_PROVIDER=off`, `PUBLISHER=youtube`
+- 2026-12-01: `.env`를 고치고 `up -d` 하자 `/api`가 nginx 502 — api 컨테이너만 다시 만들어져 주소가 바뀌었는데 web(nginx)이 시작할 때 찾은 옛 주소를 계속 씀. `frontend/nginx.conf`에 Docker DNS `resolver` + 변수 `proxy_pass`로 고침(로컬 Docker로 재현·확인). 고치기 전 서버에서는 `sudo docker compose restart web`으로 푼다
 - 확인 완료: 모든 서비스 기동, `curl localhost:8080/readyz` → database·redis `ok`, `worker-align`에서 `torch 2.15.0+cpu`, CPU capability `DEFAULT`(AVX2 경로 없음 — 정렬이 최신 CPU보다 느린 이유, 동작은 함)
 - 권장한 설정: `.env`에 `ALIGN_THREADS=10` 추가 후 `sudo docker compose up -d`. **적용했는지는 확인 전.** 서버 `.env`의 나머지 값(`NEWSROOM_PROVIDER=marsl`인지, `PUBLISHER`, `LLM_PROVIDER` 등)도 사용자에게 확인할 것
 

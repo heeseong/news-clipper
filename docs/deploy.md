@@ -107,6 +107,8 @@ docker compose up -d --build           # migrate가 DB를 새 버전으로 올�
 docker compose ps
 ```
 
+`.env`만 고쳤을 때도 `docker compose up -d`(바뀐 컨테이너만 다시 만든다). 2026-12-01 이전 버전의 웹 컨테이너는 api가 다시 만들어지면 `/api`에 502를 내므로 그때는 `docker compose restart web`을 한 번 더 한다(이후 버전은 nginx가 api 주소를 다시 찾는다).
+
 문제가 생기면 이전 커밋으로 돌아간다: `git checkout <이전 커밋>` → `docker compose up -d --build`. DB 구조가 바뀐 업데이트였다면 백업에서 DB를 되돌린다(6장). 업로드·렌더 중에 업데이트하면 진행 중인 작업이 다시 시작되므로(멈춘 업로드는 10분 뒤 이어서 올린다) 한가한 시간에 한다.
 
 ## 5. 보존 기간 정리
