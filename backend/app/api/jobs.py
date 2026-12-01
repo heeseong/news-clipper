@@ -6,9 +6,10 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, object_session
 
-from app.api.deps import AppSettings, DbSession
+from app.api.deps import AppSettings, DbSession, Reviewer
 from app.core.events import publish_job_changed
 from app.intake import IntakeError, create_job_from_upload
+from app.maintenance.delete_job import JobDeleteError, delete_job
 from app.models import Clip, ClipStatus, Job, JobStatus, Rundown
 from app.newsroom import service as newsroom_service
 from app.pipeline import tasks
@@ -21,6 +22,7 @@ from app.schemas.job import (
     ClipCounts,
     DummyJobIn,
     JobCreateIn,
+    JobDeletedOut,
     JobDetailOut,
     JobListOut,
     JobOut,
@@ -123,6 +125,19 @@ def create_job(body: JobCreateIn, db: DbSession) -> JobOut:
     tasks.start_job(job.id)
     db.expire_all()
     return _job_out(_get_job(db, job.id), JobDetailOut)
+
+
+@router.delete("/jobs/{job_id}", response_model=JobDeletedOut)
+def remove_job(job_id: int, db: DbSession, user: Reviewer) -> JobDeletedOut:
+    """Delete the job, its clips and its files. 409 while it is being worked on or a clip has a
+    video on a channel (cancel the upload first)."""
+    try:
+        done = delete_job(db, job_id, user)
+    except JobDeleteError as e:
+        db.rollback()
+        raise HTTPException(e.status, str(e)) from e
+    publish_job_changed(job_id)
+    return JobDeletedOut(id=done.job_id, clips=done.clips, freed_bytes=done.freed_bytes)
 
 
 @router.get("/jobs/{job_id}/analysis", response_model=AnalysisOut)

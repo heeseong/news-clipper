@@ -148,3 +148,48 @@ def test_program_patch_changes_only_what_is_sent(client):
 @pytest.mark.parametrize("path", ["/api/admin/storage", "/api/admin/metrics"])
 def test_admin_endpoints_answer_on_an_empty_system(client, path):
     assert client.get(path).status_code == 200
+
+
+# --- deleting a job (2026-12-01) ---
+
+
+def test_delete_job_removes_rows_and_files(reviewed, client):
+    from sqlalchemy import func, select
+
+    from app.models import AuditLog, Rundown, Thumbnail
+    from app.storage import job_dir
+
+    job_id, _, ids = reviewed
+    folder = job_dir(job_id)
+    assert folder.exists()
+    assert client.delete(f"/api/jobs/{job_id}").status_code == 400  # the reviewer's name is needed
+    r = client.delete(f"/api/jobs/{job_id}", headers=A)
+    assert r.status_code == 200 and r.json()["clips"] == len(ids) and r.json()["freed_bytes"] > 0
+    assert client.get(f"/api/jobs/{job_id}").status_code == 404
+    assert not folder.exists()
+    with session_scope() as s:
+        for model in (Clip, Rundown, Thumbnail):
+            assert s.scalar(select(func.count()).select_from(model)) == 0, model
+        log = s.scalars(select(AuditLog).where(AuditLog.entity == "job")).one()
+        assert log.action == "delete" and log.entity_id == job_id
+    assert client.delete(f"/api/jobs/{job_id}", headers=A).status_code == 404
+
+
+def test_delete_job_is_refused_while_a_video_is_on_a_channel(reviewed, client, channel):
+    job_id, _, ids = reviewed
+    published_clip(client, ids[1], channel)
+    r = client.delete(f"/api/jobs/{job_id}", headers=A)
+    assert r.status_code == 409 and "업로드를 취소" in r.json()["detail"]
+    task = client.get("/api/publish-tasks").json()[0]
+    assert client.post(f"/api/publish-tasks/{task['id']}/cancel", headers=A).status_code == 200
+    assert client.delete(f"/api/jobs/{job_id}", headers=A).status_code == 200
+
+
+def test_delete_job_is_refused_while_it_is_processing(reviewed, client):
+    from app.models import JobStatus
+
+    job_id, _, _ = reviewed
+    with session_scope() as s:
+        s.get(Job, job_id).status = JobStatus.ALIGNING
+    r = client.delete(f"/api/jobs/{job_id}", headers=A)
+    assert r.status_code == 409 and "처리하는 중" in r.json()["detail"]

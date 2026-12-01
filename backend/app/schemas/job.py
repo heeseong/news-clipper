@@ -112,3 +112,9 @@ class DummyJobIn(BaseModel):
     seconds: float | None = Field(None, ge=0, le=60, description="Sleep per step (default from settings)")
     fail_steps: list[str] = Field(default_factory=list, description="Fail on the first attempt")
     flaky_steps: list[str] = Field(default_factory=list, description="Transient error on the first attempt")
+
+
+class JobDeletedOut(BaseModel):
+    id: int
+    clips: int
+    freed_bytes: int
