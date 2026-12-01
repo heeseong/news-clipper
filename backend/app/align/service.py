@@ -147,6 +147,7 @@ def write_json(path: Path, result: AlignmentResult) -> None:
             "median_score": a.median_score,
             "low_share": a.low_share,
             "flags": [str(f) for f in a.flags],
+            "unread": a.unread,  # sentence indexes not read on air (SCRIPT_PARTIAL)
             "sentences": [
                 {"seq": s.index, "kind": s.sentence.kind, "text": s.sentence.text, "start": round(s.onset, 3),
                  "end": round(s.offset, 3), "score": round(s.score, 3)}

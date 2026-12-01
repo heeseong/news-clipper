@@ -483,3 +483,79 @@ def test_cache_from_an_older_method_is_recomputed(aligned_job):
     with session_scope() as s:
         items = s.query(Rundown).filter_by(job_id=job_id).one().items
         assert {i.align_status for i in items if i.item_no in (1, 2, 3)} == {"NOT_FOUND"}
+
+
+def _brief(*texts: str) -> list[Sentence]:
+    return [Sentence(section=Section.LEAD, kind=SentenceKind.ANCHOR, text=t) for t in texts]
+
+
+BRIEF_A = _brief("완도군의 상품권 가맹점이 크게 부족합니다.", "행정사무감사 자료에 따르면 가맹점은 서른네 곳입니다.",
+                 "완도군은 내년부터 가맹점 확대에 나서겠다고 밝혔습니다.")
+BRIEF_B = _brief("무안군이 경로당 검진에서 결핵 환자를 찾았습니다.", "무안군은 매년 검진을 받으라고 당부했습니다.")
+
+
+def _read(spoken_a: list[int], tail: float = 8.0) -> tuple[LogProbs, list[AlignItem], dict[str, float]]:
+    """Brief A with only `spoken_a` sentences read, a pause, then brief B read in full."""
+    t, speech, marks = 3.0, [], {}
+    for k in spoken_a:
+        speech.append((t, BRIEF_A[k].text))
+        marks.setdefault("a_start", t)
+        t += spoken_seconds(BRIEF_A[k].text) + 0.6
+    marks["a_end"] = t - 0.6
+    t += 2.0
+    marks["b_start"] = t
+    for s in BRIEF_B:
+        speech.append((t, s.text))
+        t += spoken_seconds(s.text) + 0.6
+    texts = [s.text for s in BRIEF_A + BRIEF_B]
+    lp = speech_logprobs(t + tail, speech, vocab_for(*texts))
+    full_a = sum(spoken_seconds(s.text) + 0.6 for s in BRIEF_A)
+    items = [
+        AlignItem(1, ItemType.BRIEF, True, round(full_a, 1), None, BRIEF_A),
+        AlignItem(2, ItemType.BRIEF, True, round(sum(spoken_seconds(s.text) + 0.6 for s in BRIEF_B), 1), None, BRIEF_B),
+    ]
+    return lp, items, marks
+
+
+def test_last_sentence_not_read_keeps_an_automatic_range():
+    """11-30 뉴스데스크 14번: the anchor stopped before the script's last sentence."""
+    lp, items, marks = _read([0, 1])
+    a, b = align_rundown(lp, items, [])
+    assert a.status == AlignStatus.ALIGNED and a.flags == [aligner.Flag.SCRIPT_PARTIAL] and a.unread == [2]
+    assert [s.index for s in a.sentences] == [0, 1]
+    assert a.onset == pytest.approx(marks["a_start"], abs=ONSET_TOL)
+    assert a.offset == pytest.approx(marks["a_end"], abs=0.5)
+    assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
+    result = plan_clips(lp, items, [], [], FPS)
+    clip = next(c for c in result.clips if c.order == 1)
+    assert clip.start is not None and clip.end is not None and "SCRIPT_PARTIAL" in clip.flags
+
+
+def test_middle_sentence_not_read():
+    lp, items, marks = _read([0, 2])
+    a, b = align_rundown(lp, items, [])
+    assert a.flags == [aligner.Flag.SCRIPT_PARTIAL] and a.unread == [1]
+    assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
+
+
+def test_script_read_in_full_is_not_partial():
+    lp, items, _ = _read([0, 1, 2])
+    assert [a.flags for a in align_rundown(lp, items, [])] == [[], []]
+
+
+def test_first_sentence_not_read_is_still_rejected():
+    """The clip start comes from the first sentence: without it there is no automatic range."""
+    lp, items, _ = _read([1, 2])
+    a = align_rundown(lp, items, [])[0]
+    assert aligner.Flag.SCRIPT_PARTIAL not in a.flags
+    clip = next(c for c in plan_clips(lp, items, [], [], FPS).clips if c.order == 1)
+    assert clip.start is None
+
+
+def test_recording_ending_mid_item_is_not_partial():
+    """The rest of the script is missing because the recording stops, not because it was not read."""
+    lp, items, marks = _read([0, 1, 2], tail=0.0)
+    cut = int((marks["b_start"] + spoken_seconds(BRIEF_B[0].text) + 0.3) / FRAME)  # stops after B's 1st sentence
+    lp = LogProbs(lp.lpz[:cut], lp.frame_sec, 0.0, lp.vocab, lp.blank)
+    b = align_rundown(lp, items, [])[1]
+    assert aligner.Flag.SCRIPT_PARTIAL not in b.flags

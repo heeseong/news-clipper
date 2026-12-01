@@ -13,6 +13,11 @@ Walk the rundown in order with a cursor. For each item with a spoken script (rep
   start is moved to each later scene cut in turn and the first plausible result is kept: with a
   long stretch of unrelated audio at the start of the window (another newscast, headlines,
   bridge VCR) ctc-segmentation crams the whole text into it (11-04: 727 syllables in 31 s);
+- if it is still implausible, the anchor may have read less than the script (11-30 뉴스데스크 14번:
+  a phrase and the whole last sentence left out). Sentences aligned onto audio where the model
+  hears (almost) nothing were not read: they are dropped and the rest aligned again. When the first
+  sentence is clearly read and the rest is plausible, the item keeps an automatic range with
+  SCRIPT_PARTIAL (a warning the reviewer acknowledges). Added 2026-12-01, not part of the PoC;
 - if less audio than text is left, the item is NOT_FOUND (the recording ended).
 Sentence times are the first and last character times: ctc-segmentation's utterance bounds are
 padded by up to 0.5 s.
@@ -47,6 +52,11 @@ MIN_WINDOW_FRAMES = 8000  # ctc-segmentation search band (frames)
 LOW_SCORE = -5.0  # LOW_CONFIDENCE: median < -5 or more than 30 % of sentences below -5
 LOW_SHARE = 0.30
 DURATION_TOLERANCE = 0.20  # DURATION_MISMATCH: aligned length off by more than ±20 %
+# Partly read scripts (2026-12-01): share of a sentence's syllables the model hears where it was placed
+UNREAD_HEARD = 0.3  # below: the sentence was not read (11-30 14번 last sentence: 0 of 52)
+READ_HEARD = 0.5  # every kept sentence (11-30 14번 sentence 2, read without a phrase: 63 of 78)
+FIRST_READ_HEARD = 0.7  # the first sentence, which sets the clip start (34 of 35)
+PARTIAL_TAIL = 2.0  # seconds of recording left after the last read sentence (else the recording ended)
 
 
 class Flag(StrEnum):
@@ -55,6 +65,7 @@ class Flag(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     LEAD_ONSET_IN_SILENCE = "LEAD_ONSET_IN_SILENCE"
     NO_SIGNOFF = "NO_SIGNOFF"
+    SCRIPT_PARTIAL = "SCRIPT_PARTIAL"  # some sentences were not read on air (range from what was read)
 
 
 class AlignStatus(StrEnum):
@@ -94,6 +105,7 @@ class ItemAlignment:
     median_score: float | None = None
     low_share: float | None = None
     flags: list[Flag] = field(default_factory=list)
+    unread: list[int] = field(default_factory=list)  # AlignItem.sentences indexes not read on air
 
     @property
     def onset(self) -> float | None:
@@ -125,6 +137,56 @@ def plausible(sentences: list[TimedSentence], planned: float | None) -> bool:
     return not low_confidence([s.score for s in sentences]) and not duration_off(
         sentences[-1].offset - sentences[0].onset, planned
     )
+
+
+def syllables(tokens: str) -> int:
+    return sum(1 for ch in tokens if ch != "|")
+
+
+def heard_share(lp: LogProbs, s: TimedSentence, tokens: str) -> float:
+    """Share of the sentence's syllables the model hears where it was placed (greedy decode)."""
+    n = syllables(tokens)
+    return lp.syllables_between(s.onset, s.offset) / n if n else 1.0
+
+
+def partial_read(
+    lp: LogProbs,
+    sents: list[TimedSentence],
+    spoken: list[tuple[int, Sentence, str]],
+    window: tuple[float, float, tuple[str, float] | None],
+    planned: float | None,
+    full_search: bool,
+) -> tuple[list[TimedSentence], list[int]] | None:
+    """The anchor read less than the script: (sentences that were read, indexes of the unread ones).
+
+    None unless the first sentence was clearly read, at least one later sentence was clearly not
+    (aligned onto near silence), and the read sentences align plausibly on their own. Scores are
+    judged on the median only: a sentence read with a phrase left out scores low by itself."""
+    heard = [heard_share(lp, s, tok) for s, (_, _, tok) in zip(sents, spoken, strict=True)]
+    keep = [k for k, h in enumerate(heard) if k == 0 or h >= UNREAD_HEARD]
+    if len(keep) == len(spoken) or heard[0] < FIRST_READ_HEARD:
+        return None
+    kept = [spoken[k] for k in keep]
+    w0, w1, guard = window
+    try:
+        raw = align_texts(lp, w0, w1, ([guard[0]] if guard else []) + [tok for _, _, tok in kept], full_search)
+    except TooLittleAudio:
+        return None
+    raw = raw[1:] if guard else raw
+    read = [TimedSentence(i, s, on, off, sc) for (i, s, _), (on, off, sc) in zip(kept, raw, strict=True)]
+    median, _ = score_stats([s.score for s in read])
+    if median < LOW_SCORE or read[0].score < LOW_SCORE:
+        return None
+    if heard_share(lp, read[0], kept[0][2]) < FIRST_READ_HEARD:
+        return None
+    if any(heard_share(lp, s, tok) < READ_HEARD for s, (_, _, tok) in zip(read, kept, strict=True)):
+        return None
+    length = read[-1].offset - read[0].onset
+    if planned and length > planned * (1 + DURATION_TOLERANCE):
+        return None
+    if lp.end - read[-1].offset < PARTIAL_TAIL:
+        return None  # the recording ends in the middle of the item, not the anchor leaving text out
+    return read, [spoken[k][0] for k in range(len(spoken)) if k not in keep]
 
 
 # --- text ----------------------------------------------------------------------------------------
@@ -215,6 +277,7 @@ def align_rundown(
             continue
 
         retried = None
+        window = (w0, w1, guard)  # where `sents` came from
         if not plausible(sents, it.planned_seconds):
             last = -1e9
             for c in cut_arr[(cut_arr > w0) & (cut_arr < w1 - dur)]:
@@ -231,16 +294,27 @@ def align_rundown(
                     break
                 if plausible(cand, it.planned_seconds):
                     sents, retried = cand, float(c)
+                    window = (c - RETRY_BEFORE_CUT, c + dur * WINDOW_SLACK + WINDOW_MARGIN, None)
                     break
 
+        unread: list[int] = []
+        if not plausible(sents, it.planned_seconds):
+            part = partial_read(lp, sents, spoken, window, it.planned_seconds, first)
+            if part is not None:
+                sents, unread = part
+
         cursor = sents[-1].offset
-        guard = (texts[-1], sents[-1].onset)
+        last_tokens = next(tok for i, _, tok in spoken if i == sents[-1].index)  # last read sentence
+        guard = (last_tokens, sents[-1].onset)
         median, share = score_stats([s.score for s in sents])
         flags = []
-        if median < LOW_SCORE or share > LOW_SHARE:
-            flags.append(Flag.LOW_CONFIDENCE)
-        if duration_off(sents[-1].offset - sents[0].onset, it.planned_seconds):
-            flags.append(Flag.DURATION_MISMATCH)
+        if unread:
+            flags.append(Flag.SCRIPT_PARTIAL)  # partial_read checked the scores and the length
+        else:
+            if median < LOW_SCORE or share > LOW_SHARE:
+                flags.append(Flag.LOW_CONFIDENCE)
+            if duration_off(sents[-1].offset - sents[0].onset, it.planned_seconds):
+                flags.append(Flag.DURATION_MISMATCH)
         results.append(
             ItemAlignment(
                 it.order,
@@ -251,6 +325,7 @@ def align_rundown(
                 median_score=median,
                 low_share=share,
                 flags=flags,
+                unread=unread,
             )
         )
     return results

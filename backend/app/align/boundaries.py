@@ -122,6 +122,9 @@ def decide_boundaries(
             flags.append(Flag.LEAD_ONSET_IN_SILENCE)
         if Flag.LOW_CONFIDENCE in a.flags:
             flags.append(Flag.LOW_CONFIDENCE)
+        partial = Flag.SCRIPT_PARTIAL in a.flags  # the read part was checked by the aligner
+        if partial:
+            flags.append(Flag.SCRIPT_PARTIAL)
         k = signoff_index(a.sentences)
         if k is None:
             if a.order in report_orders:
@@ -140,7 +143,7 @@ def decide_boundaries(
                 end, end_snap = cut - 0.5 / fps, "next_item_cut"  # stop before the blended cut frame
         # A brief's length is checked on its spoken part: the silent footage tail is not counted.
         measured_end = end if a.order in report_orders else min(end, signoff.offset + END_PAD)
-        if duration_off(measured_end - start, planned.get(a.order)):
+        if not partial and duration_off(measured_end - start, planned.get(a.order)):
             flags.append(Flag.DURATION_MISMATCH)
         out.append(
             ClipBoundary(

@@ -287,8 +287,11 @@ the reviewer checks the ranges in the editor (plan.md M9 method (가)).
     the quiet frames before it: 13 aligns at 1064.2–1090.8 s (median −3.74, plausible), 14 stays
     LOW_CONFIDENCE (median −6.35) because the anchor read it differently from the script — skipped
     "강진군 282곳, 진도군 102곳" and the whole third sentence — so its unread sentence lands in silence
-    (−10.1). That is the rule (script ≠ broadcast → reviewer sets the range). To check on the server
-    after deploying: re-run the align step of job 1.
+    (−10.1). The user decided (2026-12-01) that such items should be cut by what was read, with the
+    description left as the script: `aligner.partial_read` drops sentences the model hears < 30 % of
+    where they were placed and re-aligns the rest (flag SCRIPT_PARTIAL). On the simulated tail: 13
+    ALIGNED (1064.2–1090.8), 14 SCRIPT_PARTIAL, unread = [2], 1091.3–1116.6 s (median −4.65), 15 and
+    16 still rejected. To check on the server after deploying: upload the recording again.
   - Golden set: only the last < 20 s of each recording changes (after the closing), so item
     boundaries are not expected to move; not re-run (recordings not in the session).
 - Script parsing found two problems, fixed in `newsroom/script_parser.py` (2026-12-01):
