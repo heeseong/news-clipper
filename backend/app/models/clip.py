@@ -62,7 +62,7 @@ class Clip(TimestampMixin, Base):
     start_sec: Mapped[float | None] = mapped_column(Float)
     end_sec: Mapped[float | None] = mapped_column(Float)
     start_snap: Mapped[str | None] = mapped_column(String(16))  # scene | silence | align | manual
-    end_snap: Mapped[str | None] = mapped_column(String(16))  # next_item_cut | align | manual
+    end_snap: Mapped[str | None] = mapped_column(String(16))  # next_item_cut | align | tail_cut | manual
     # Suggested range from the alignment, kept even when it was rejected (for the reviewer).
     suggested_start: Mapped[float | None] = mapped_column(Float)
     suggested_end: Mapped[float | None] = mapped_column(Float)

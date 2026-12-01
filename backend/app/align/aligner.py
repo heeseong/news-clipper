@@ -13,6 +13,8 @@ Walk the rundown in order with a cursor. For each item with a spoken script (rep
   start is moved to each later scene cut in turn and the first plausible result is kept: with a
   long stretch of unrelated audio at the start of the window (another newscast, headlines,
   bridge VCR) ctc-segmentation crams the whole text into it (11-04: 727 syllables in 31 s);
+- if it is still implausible, shorter windows are tried (SHORT_WINDOWS): ctc-segmentation can pin
+  the text to the end of a window that ends in music (11-30 뉴스데스크, the closing bumper);
 - if it is still implausible, the anchor may have read less than the script (11-30 뉴스데스크 14번:
   a phrase and the whole last sentence left out). Sentences aligned onto audio where the model
   hears (almost) nothing were not read: they are dropped and the rest aligned again. When the first
@@ -56,6 +58,8 @@ DURATION_TOLERANCE = 0.20  # DURATION_MISMATCH: aligned length off by more than 
 UNREAD_HEARD = 0.3  # below: the sentence was not read (11-30 14번 last sentence: 0 of 52)
 READ_HEARD = 0.5  # every kept sentence (11-30 14번 sentence 2, read without a phrase: 63 of 78)
 FIRST_READ_HEARD = 0.7  # the first sentence, which sets the clip start (34 of 35)
+# Shorter windows tried after the cut retries: end = start + planned × slack + margin (2026-12-01)
+SHORT_WINDOWS = ((WINDOW_SLACK, 30.0), (WINDOW_SLACK, 15.0), (WINDOW_SLACK, 5.0), (1.2, 5.0))
 PARTIAL_TAIL = 2.0  # seconds of recording left after the last read sentence (else the recording ended)
 
 
@@ -297,11 +301,32 @@ def align_rundown(
                     window = (c - RETRY_BEFORE_CUT, c + dur * WINDOW_SLACK + WINDOW_MARGIN, None)
                     break
 
+        # Shorter windows (2026-12-01): ctc-segmentation can pin the text to the end of a window that
+        # ends in music (11-30 뉴스데스크: the bumper after the last brief; window end ≤ 1125 s → item 13
+        # at 1064–1091 s, end in the music → 1122–1129 s). Only for items still implausible.
+        attempts = [(sents, window)]
+        if not plausible(sents, it.planned_seconds):
+            for slack, margin in SHORT_WINDOWS:
+                w1s = w0 + dur * slack + margin
+                if w1s >= w1 or w1s <= w0:
+                    continue
+                try:
+                    raw = align_texts(lp, w0, w1s, wt, full_search=first)
+                except TooLittleAudio:
+                    continue
+                cand = timed(raw[1:] if guard else raw)
+                attempts.append((cand, (w0, w1s, guard)))
+                if plausible(cand, it.planned_seconds):
+                    sents, window = cand, (w0, w1s, guard)
+                    break
+
         unread: list[int] = []
         if not plausible(sents, it.planned_seconds):
-            part = partial_read(lp, sents, spoken, window, it.planned_seconds, first)
-            if part is not None:
-                sents, unread = part
+            for cand, win in attempts:  # longest window first
+                part = partial_read(lp, cand, spoken, win, it.planned_seconds, first)
+                if part is not None:
+                    sents, unread = part
+                    break
 
         cursor = sents[-1].offset
         last_tokens = next(tok for i, _, tok in spoken if i == sents[-1].index)  # last read sentence
