@@ -306,3 +306,17 @@ the reviewer checks the ranges in the editor (plan.md M9 method (가)).
     11-19 ND #4 (`c g]`), #5 (`그래픽1]`, `그래픽2]`) — non-spoken prefixes inside the report body, not the
     lead or the sign-off that set the boundaries. Report section inferred for 11-19 ND #4, 11-16 NT #2,
     11-19 NT #3 (all reports). The golden set was **not** re-run (recordings not in the session).
+
+### Brief thumbnails on HD frames (2026-12-01)
+
+The user saw a brief (11-30 #10) whose "first caption" thumbnail had no caption. The 72 candidate
+frames of job 1 (1280×720 from the HD original) were labelled by eye (title caption / interview
+subtitle / none) and the caption score re-measured. The edge/stroke score (tuned on 320×240 copies)
+gave 1.0 to frames with grass, a ploughed field or a graphic and no caption, 0.76 to #10's frame
+(lawn + sign-language inset), and < 0.5 to 8 frames with the caption. The station's title caption is
+a white plate with dark navy text whose top ~12 rows (of 720) are plain white, left of the
+sign-language inset. `thumbnails.candidates.title_plate` looks for that plate: on the 71 frames,
+title caption 54/54 found, no-title-caption 17/17 (5 interview subtitles among them) not found.
+The stroke score now only orders candidates (× 0.45, below CAPTION_ON). If the station changes its
+caption graphic, the plate constants (`PLATE_*`) are what to re-measure. Not yet checked on a new run
+(the brief scan needs the recording): upload again and look at the first candidate of each brief.

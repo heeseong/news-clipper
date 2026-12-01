@@ -56,6 +56,38 @@ def caption_score(gray: np.ndarray) -> float:
     return round(text * (0.4 + 0.6 * border), 3)
 
 
+# The on-air title caption (2026-12-01, 11-30 뉴스데스크 HD): a white plate across the bottom with
+# dark text, its top ~12 rows (of 720) plain white, right of it the sign-language inset. Checked on
+# 71 HD frames: every title caption has the plate, no frame without one does (the edge/stroke score
+# above took grass, a field and the inset for text: 1.0 on frames with no caption).
+PLATE_X = (0.03, 0.70)  # left of the sign-language inset
+PLATE_ROWS = (0.74, 0.97)
+PLATE_WHITE = 215  # grey level of the plate
+PLATE_ROW_SHARE = 0.85  # a plate row: this share of the row is white
+PLATE_MIN_ROWS = 0.012  # of the height (9 rows at 720)
+PLATE_HEIGHT = 0.13  # plate with its text (94 rows at 720)
+PLATE_TEXT = (0.02, 0.5)  # share of dark (text) pixels in the plate
+
+
+def title_plate(gray: np.ndarray) -> bool:
+    """The title caption's white plate with dark text in the bottom band (full-resolution grey)."""
+    h, w = gray.shape
+    x0, x1 = int(w * PLATE_X[0]), int(w * PLATE_X[1])
+    top, bottom = int(h * PLATE_ROWS[0]), int(h * PLATE_ROWS[1])
+    white = (gray[top:bottom, x0:x1] > PLATE_WHITE).mean(axis=1) > PLATE_ROW_SHARE
+    need = max(2, round(h * PLATE_MIN_ROWS))
+    run = 0
+    for i, is_white in enumerate(white):
+        run = run + 1 if is_white else 0
+        if run == need:
+            r0 = top + i - need + 1
+            plate = gray[r0 : r0 + int(h * PLATE_HEIGHT), x0:x1]
+            text = float((plate < 100).mean())
+            if PLATE_TEXT[0] <= text <= PLATE_TEXT[1]:
+                return True
+    return False
+
+
 @dataclass
 class Candidate:
     time: float
@@ -162,13 +194,16 @@ def measure(path: Path, faces: FaceDetector | None) -> dict[str, float]:
     cols = np.where(gray_full.max(axis=0) > 16)[0]
     if len(rows) and len(cols):
         bgr = bgr[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
-    gray = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 180))
+    full = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(full, (320, 180))
+    # The plate decides; the stroke score alone stays below CAPTION_ON (it only orders candidates).
+    caption = 1.0 if title_plate(full) else round(min(caption_score(gray), 1.0) * 0.45, 3)
     return {
         "laplacian": float(cv2.Laplacian(gray, cv2.CV_64F).var()),
         "brightness": float(gray.mean()),
         "contrast": float(gray.std()),
         "face_area": faces.largest_face(bgr) if faces else 0.0,
-        "caption": caption_score(gray),
+        "caption": caption,
     }
 
 

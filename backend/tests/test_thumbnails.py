@@ -154,11 +154,11 @@ def test_brief_candidates_favour_the_on_air_caption(tmp_path: Path):
     base.save(plain)
     img = base.copy()
     d = ImageDraw.Draw(img)
-    d.rectangle([60, 560, 1220, 640], fill="white")
-    d.text((90, 572), "출장비 부풀리기 의혹 1년 만에…시의원 해외연수", font=ImageFont.truetype(str(FONT), 50), fill="#10204A")
+    d.rectangle([40, 572, 900, 668], fill="white")
+    d.text((70, 595), "출장비 부풀리기 의혹 1년 만에…시의원 해외연수", font=ImageFont.truetype(str(FONT), 50), fill="#10204A")
     img.save(captioned)
     m_plain, m_cap = measure(plain, None), measure(captioned, None)
-    assert m_cap["caption"] > 0.3 and m_plain["caption"] < 0.1
+    assert m_cap["caption"] == 1.0 and m_plain["caption"] < 0.1
     brief = [Candidate(1.0, 0, False), Candidate(2.0, 1, False)]
     score(brief, [m_plain, m_cap], "brief")
     assert brief[1].score > brief[0].score + 0.25 and brief[1].details["caption"] > 0.3
@@ -335,10 +335,11 @@ def _texture(seed: int, level: int) -> Image.Image:
 def _caption(img: Image.Image, text: str) -> Image.Image:
     from app.thumbnails.overlay import FONT
 
+    # The on-air title caption: a white plate with dark text, plain white above the text.
     img = img.copy()
     d = ImageDraw.Draw(img)
-    d.rectangle([30, 280, 610, 320], fill=(20, 20, 30))
-    d.text((45, 286), text, font=ImageFont.truetype(str(FONT), 25), fill="white")
+    d.rectangle([20, 286, 540, 334], fill=(250, 250, 250))
+    d.text((40, 296), text, font=ImageFont.truetype(str(FONT), 25), fill=(16, 32, 74))
     return img
 
 
@@ -378,3 +379,18 @@ def test_brief_thumbnail_is_the_first_caption_after_the_anchor_shot(tmp_path: Pa
     assert all(c.time >= 3.0 or c.details["anchor"] == 1.0 for c in picked[1:])  # the anchor shot is known
     # A report keeps the score order (no caption rule).
     assert "rule" not in choose(video, p, "report", 0.0, 9.0, [], None, tmp_path / "work_r", 6, samples=4)[0].details
+
+
+def test_texture_and_inset_without_a_plate_are_not_a_caption(tmp_path: Path):
+    """11-30 뉴스데스크 10번: grass, a field and the sign-language inset scored as a caption (0.76)."""
+    from app.thumbnails.candidates import CAPTION_ON
+
+    rng = np.random.default_rng(3)
+    img = np.full((720, 1280, 3), 120, np.uint8)
+    img[480:] = rng.integers(0, 255, (240, 1280, 3), dtype=np.uint8)  # sharp texture at the bottom
+    img[560:700, 1080:1240] = 30  # the inset's box
+    img[560:563, 1080:1240] = 255
+    bright = np.full((720, 1280, 3), 240, np.uint8)  # an overexposed sky down to the bottom: white, no text
+    for name, frame in (("grass", img), ("sky", bright)):
+        Image.fromarray(frame).save(tmp_path / f"{name}.jpg")
+        assert measure(tmp_path / f"{name}.jpg", None)["caption"] < CAPTION_ON, name
