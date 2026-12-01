@@ -559,3 +559,31 @@ def test_recording_ending_mid_item_is_not_partial():
     lp = LogProbs(lp.lpz[:cut], lp.frame_sec, 0.0, lp.vocab, lp.blank)
     b = align_rundown(lp, items, [])[1]
     assert aligner.Flag.SCRIPT_PARTIAL not in b.flags
+
+
+def test_music_at_the_end_does_not_pull_the_last_brief(monkeypatch):
+    """11-30 뉴스데스크: with a window ending in the closing bumper's music, ctc-segmentation pinned the
+    last briefs' text to the window end (reproduced on the server's log-probs; a synthetic flat
+    stretch does not reproduce it, so the pinning is imitated here). Shorter windows fix it."""
+    lp, items, marks = _read([0, 1, 2], tail=0.0)
+    music = lp.end
+    n = int(round(15.0 / FRAME))
+    flat = np.full((n, lp.lpz.shape[1]), -4.0, np.float32)
+    flat[:, lp.blank] = -0.05
+    lp = LogProbs(np.vstack([lp.lpz, flat]), lp.frame_sec, 0.0, lp.vocab, lp.blank)
+    real = aligner.align_texts
+
+    def pinned_in_music(lp_, t0, t1, texts, full_search):
+        if t1 > music + 3.0:  # the window ends in the music: everything at its end
+            step = 0.5
+            end = min(t1, lp_.end)
+            return [(end - step * (len(texts) - k), end - step * (len(texts) - k - 1) - 0.05, -9.0)
+                    for k in range(len(texts))]
+        return real(lp_, t0, t1, texts, full_search)
+
+    monkeypatch.setattr(aligner, "align_texts", pinned_in_music)
+    a, b = align_rundown(lp, items, [])
+    assert a.flags == [] and a.onset == pytest.approx(marks["a_start"], abs=ONSET_TOL)
+    assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
+    monkeypatch.setattr(aligner, "SHORT_WINDOWS", ())
+    assert aligner.Flag.LOW_CONFIDENCE in align_rundown(lp, items, [])[1].flags  # without them

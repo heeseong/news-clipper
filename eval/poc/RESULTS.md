@@ -320,3 +320,22 @@ title caption 54/54 found, no-title-caption 17/17 (5 interview subtitles among t
 The stroke score now only orders candidates (× 0.45, below CAPTION_ON). If the station changes its
 caption graphic, the plate constants (`PLATE_*`) are what to re-measure. Not yet checked on a new run
 (the brief scan needs the recording): upload again and look at the first candidate of each brief.
+
+### Items 13–14 on the server after the chunk fix: still wrong — the real cause (2026-12-01)
+
+Job 4 (same recording, new code, log-probs METHOD_VERSION 2) still put 13 and 14 at 1122–1129 s.
+The full-length last chunk did not help: the session's simulation had replaced the tail with the
+values of quiet frames, but the tail is **music** (the closing bumper "잠시 후 계속됩니다 / 오늘의
+주요뉴스", −34 dB against −32…−33 dB for speech, greedy decode blank). The model's output there stays
+flat (best non-blank about −4 per frame). On job 4's log-probs: item 13's window ending ≤ 1125 s →
+1064.2–1090.8 s (median −3.74); ending at ≥ 1126 s (inside the music) → the text is pinned to the
+window end (1120–1129 s). Why ctc-segmentation does this was not worked out: a synthetic uniform flat
+stretch does not reproduce it.
+
+Fix: after the cut retries, implausible items are aligned again in shorter windows
+(`aligner.SHORT_WINDOWS`: start + planned × 1.5 + 30/15/5 s, then × 1.2 + 5 s), and partial_read
+tries every attempt. On job 4's log-probs: 13 ALIGNED 1064.2–1090.8 s, 14 SCRIPT_PARTIAL (third
+sentence unread) 1091.3–1116.6 s, 15 rejected. The chunk change (METHOD_VERSION 2) stays; it is
+harmless but was not the cause. Open: 13's lead was read as "지난 9일 KDC인프라와…" instead of
+"신안군이 KDC인프라와…", so its first matched word is at 1064.2 s; whether the clip start reaches back to
+the anchor cut (~1060 s) depends on the scene cuts (START_SNAP −3 s) — to check with job 4's scenes.
