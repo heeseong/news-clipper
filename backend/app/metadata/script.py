@@ -70,14 +70,15 @@ def clip_script(clip: Clip, job: Job, station: str) -> ClipScript:
     item = clip.rundown_item
     parsed = ParsedScript.model_validate(item.parsed_script) if item.parsed_script else None
     sentences = parsed.sentences if parsed else []
-    is_report = item.type == ItemType.REPORT and any(s.section == Section.REPORT for s in sentences)
+    is_report = item.type == ItemType.REPORT  # the cue sheet decides (2026-12-02, 11-23 데스크대담)
+    has_body = any(s.section == Section.REPORT for s in sentences)
     lead = [s.text for s in sentences if s.section == Section.LEAD and s.kind not in _SKIP_IN_TEXT]
     body = [
         _body_line(s.kind, s.text, s.speaker)
         for s in sentences
         if s.section == Section.REPORT and s.kind not in _SKIP_IN_TEXT
     ]
-    if not is_report:  # a brief (or a report script without sections): everything is the text
+    if not (is_report and has_body):  # a brief, or a report script without ◀리포트▶: all is the text
         lead, body = lead + [s.split("] ", 1)[-1] for s in body], []
     reporter = item.reporter or (parsed.signoff_reporter if parsed else None)
     return ClipScript(

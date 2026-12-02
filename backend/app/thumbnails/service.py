@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.media.ffmpeg import ProbeResult
 from app.models import AlignedSentence, Clip, ClipMetadata, Job, Thumbnail
-from app.newsroom.models import ItemType, ParsedScript
+from app.newsroom.models import ItemType
 from app.storage import JobFiles
 
 from . import overlay
@@ -35,10 +35,12 @@ class ClipRange:
 
 
 def clip_kind(clip: Clip) -> str:
-    """report: a report script with a reporter package; brief: anything else (straight)."""
-    item = clip.rundown_item
-    script = ParsedScript.model_validate(item.parsed_script) if item.parsed_script else None
-    return "report" if item.type == ItemType.REPORT and script is not None and script.report else "brief"
+    """report: the cue sheet says 리포트; brief: anything else (straight).
+
+    Only the cue sheet decides (2026-12-02, user): 11-23 뉴스데스크 3번, a 데스크대담 whose script has
+    no ◀리포트▶ marker (questions and answers under ◀앵커▶), was given a brief's thumbnail without its
+    title. Before, a report also needed a ◀리포트▶ section in its script."""
+    return "report" if clip.rundown_item.type == ItemType.REPORT else "brief"
 
 
 def clip_ranges(session: Session, job_id: int, clip_ids: list[int] | None = None) -> list[ClipRange]:
