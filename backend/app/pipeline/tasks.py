@@ -130,6 +130,24 @@ def _fail(job_id: int, step: str, error: str, extra: dict) -> str:
     return "failed"
 
 
+@celery_app.task(name="pipeline.precompute_logprobs")
+def precompute_logprobs(job_id: int) -> str:
+    """Compute the job's log-probs ahead of the align step (queued by the analyze step). Best effort:
+    on any error the align step computes them itself and reports the error there."""
+    from app.align import cache as align_cache
+    from app.storage import JobFiles
+
+    files = JobFiles(job_id)
+    if not files.align_audio.exists():
+        return "no-audio"  # the job was deleted, or analyze is being redone
+    try:
+        align_cache.get_logprobs(files)
+    except Exception:  # noqa: BLE001 - the align step will say what went wrong
+        log.warning("log-probs precompute failed", extra={"job_id": job_id}, exc_info=True)
+        return "failed"
+    return "ok"
+
+
 @celery_app.task(name="pipeline.advance")
 def advance(job_id: int, stage_idx: int) -> str:
     with session_scope() as session:

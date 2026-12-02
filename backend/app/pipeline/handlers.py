@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.align import acoustic
+from app.align import cache as align_cache
 from app.align import service as aligning
 from app.align.logprobs import LogProbs
 from app.core.config import get_settings
@@ -129,6 +130,11 @@ def analyze_step(ctx: StepContext) -> None:
         )
     except FfmpegError as e:
         raise StepError(str(e)) from e
+    if s.align_precompute:
+        # Start the acoustic model now, while the proxy is still being made (app/align/cache.py).
+        from .tasks import precompute_logprobs
+
+        precompute_logprobs.apply_async(args=[ctx.job_id], queue="align")
     log.info(
         "analysis done",
         extra={
@@ -191,28 +197,13 @@ def _recheck_edition(job_id: int) -> None:
 
 
 def load_logprobs(ctx: StepContext, files: JobFiles) -> LogProbs:
-    """Cached in analysis/logprobs.npz; recomputed when align.wav is newer or the cache was made by
-    an older method (acoustic.METHOD_VERSION)."""
-    s = get_settings()
+    """The cached log-probs (usually computed ahead by pipeline.precompute_logprobs), else computed now."""
     if not files.align_audio.exists():
         raise StepError("정렬용 오디오(align.wav)가 없습니다")
-    cache = files.logprobs
-    if cache.exists() and cache.stat().st_mtime >= files.align_audio.stat().st_mtime:
-        cached = LogProbs.load(cache)
-        if cached.method >= acoustic.METHOD_VERSION:
-            return cached
     try:
-        lp = acoustic.compute_logprobs(
-            files.align_audio,
-            s.align_model,
-            chunk_seconds=s.align_chunk_seconds,
-            threads=s.align_threads,
-            on_progress=_scaled(ctx.report, 0.05, 0.85),
-        )
+        return align_cache.get_logprobs(files, on_progress=_scaled(ctx.report, 0.05, 0.85))
     except acoustic.ModelUnavailable as e:
         raise StepError(str(e)) from e
-    lp.save(cache)
-    return lp
 
 
 @register("align")

@@ -540,6 +540,7 @@ news-clipper/
 - 2026-12-01: 단신 썸네일 "첫 자막"이 자막 없는 화면으로 뽑힘(10번) → HD 후보 72장으로 확인, 자막 판별을 "하단 흰 판 + 어두운 글씨"(`title_plate`)로 바꿈(71장 전부 맞음). 결과는 `eval/poc/RESULTS.md` 11-30 절
 
 - 2026-12-01: 작업 #4(새 코드)에서도 13·14번이 실패 → 원인은 녹화본 끝 **음악**(클로징 브리지)에서 창이 끝나면 원고가 창 끝에 붙는 것. 판정 실패 시 짧은 창으로 다시 정렬(`SHORT_WINDOWS`), 작업 #4의 log-prob로 13번 자동·14번 SCRIPT_PARTIAL 확인. 처리 시간(작업 #4): 프록시 4:13, 정렬 9:52, 썸네일 1:58, 검수까지 16:03 — 정렬이 목표(30분 방송 3분)보다 훨씬 느림
+- 정렬 속도 1단계(2026-12-01): 분석 단계가 정렬용 오디오를 만들면 곧바로 align 큐에 `pipeline.precompute_logprobs`를 보내 음성 모델을 프록시와 **동시에** 돌린다(`align/cache.py`, 잠금 파일로 한 번만 계산, 설정 `ALIGN_PRECOMPUTE`). 정렬 단계는 캐시를 쓰므로 화면의 정렬 시간은 짧아지고, 모델 시간은 프록시 단계 동안 보이지 않는다. 다음은 `app/align/bench.py` 측정 결과로 실행 방식 결정
 - 작업 삭제(2026-12-01, 사용자 요청): 작업 화면 "작업 삭제" → 확인 창 → `DELETE /api/jobs/{id}`(`maintenance/delete_job.py`). DB(큐시트·클립·메타·썸네일·업로드 작업은 CASCADE)와 `jobs/{id}` 폴더를 지우고 감사 로그(entity `job`, action `delete`)를 남긴다. 처리 중(작업·단계·렌더)이거나 채널에 올렸거나 올리는 중인 클립이 있으면 409(게시 현황에서 업로드 취소 뒤 삭제)
 
 **아직 안 한 것 (다음 세션에서 이어서)**
@@ -558,6 +559,7 @@ news-clipper/
   - 운영 지표: `curl -s "localhost:8080/api/admin/metrics?days=7" > metrics.json`
   - 로그: `sudo docker compose logs --since 1h worker-align worker-media worker-ai > logs.txt`
   - 모델이 들은 내용(구간별 음량·탐욕 디코딩 글자, 2026-12-01): `sudo docker compose exec -T worker-align python - <id> <시작초> [끝초] [간격] < eval/tools/hear.py`
+  - 음성 모델 속도 측정(2026-12-01): `sudo docker compose exec -T worker-align python -m app.align.bench <id> --start 300 --seconds 60` — 스레드 수·여러 프로세스·int8·ONNX(`pip install onnxruntime onnx onnxscript`를 컨테이너에 임시로) 조합별 시간과, 지금 방식과 결과가 같은지(argmax 일치율)
   - 정렬 확률 일부(세션에서 정렬 재현용, 수십 MB): worker-align에서 `logprobs.npz`를 잘라 `/tmp`에 저장 → `sudo docker compose cp worker-align:/tmp/… .`
   - 화면 사진은 JSON을 읽기 어려우니 파일을 첨부로 받는다(사내 PC로 옮겨서)
 - 같은 날짜의 큐시트·원고는 세션에서 MARS-L API로 직접 받아 대조할 수 있다(키가 환경에 있다)
