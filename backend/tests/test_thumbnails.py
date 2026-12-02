@@ -394,3 +394,19 @@ def test_texture_and_inset_without_a_plate_are_not_a_caption(tmp_path: Path):
     for name, frame in (("grass", img), ("sky", bright)):
         Image.fromarray(frame).save(tmp_path / f"{name}.jpg")
         assert measure(tmp_path / f"{name}.jpg", None)["caption"] < CAPTION_ON, name
+
+
+def test_thumbnail_bench_runs(job_with_source, capsys, monkeypatch):
+    """app/thumbnails/bench.py (server diagnostics) runs on a job and leaves the job untouched."""
+    import sys
+
+    from app.thumbnails import bench
+
+    job_id, _ = job_with_source
+    tasks.start_job(job_id)
+    with session_scope() as s:
+        ids = [c.id for c in s.query(Clip).filter_by(job_id=job_id) if not c.needs_manual_range][:2]
+    monkeypatch.setattr(sys, "argv", ["bench", str(job_id), *map(str, ids), "--coarse", "3", "0.5"])
+    bench.main()
+    out = capsys.readouterr().out
+    assert out.count("\n") >= 2 + 2 * len(ids) and "frames" in out
