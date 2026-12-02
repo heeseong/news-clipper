@@ -334,3 +334,29 @@ def test_youtube_title_template():
     assert len(title) == 100 and title.endswith("…[목포MBC 뉴스데스크]") and warnings
     g = generate(ClipScript(**{**REPORT.__dict__, "title": long}), None)
     assert g.warnings == warnings and g.title_candidates[0]["warnings"] == warnings
+
+
+def test_cue_sheet_report_without_report_marker_is_a_report():
+    """11-23 뉴스데스크 3번 (데스크대담): 리포트 in the cue sheet, questions and answers under ◀앵커▶ with
+    no ◀리포트▶. Its thumbnail is a report's (picture + title lines), its text stays whole."""
+    from app.metadata.script import clip_script
+    from app.models import Clip, Job, RundownItem
+    from app.newsroom.models import ItemType
+    from app.newsroom.script_parser import parse_script
+    from app.thumbnails.service import clip_kind
+
+    content = (
+        "◀ 앵 커 ▶\n\n첫 순서로 강성휘 목포시장과 함께 이야기 나누겠습니다.\n\n"
+        "1.통합특별시가 출범한 지 넉 달이 지났는데요.\n\n- 한마디로 기대보다 우려가 더 커져 버렸습니다."
+    )
+    parsed = parse_script(content)
+    assert "NO_REPORT_SECTION" in parsed.warnings
+    item = RundownItem(item_no=3, type=ItemType.REPORT, title='[데스크대담] 강성휘 목포시장 "약한 곳에 더 두툼하게"',
+                       parsed_script=parsed.model_dump(mode="json"))
+    clip = Clip(rundown_item=item)
+    assert clip_kind(clip) == "report"
+    script = clip_script(clip, Job(broadcast_date=date(2026, 11, 23)), "목포MBC")
+    assert script.kind == "report" and script.body == [] and len(script.lead) == 3
+    assert defaults.thumbnail_text(script.title, script.kind) != ""
+    brief = Clip(rundown_item=RundownItem(item_no=8, type=ItemType.BRIEF, title="단신", parsed_script=None))
+    assert clip_kind(brief) == "brief"
