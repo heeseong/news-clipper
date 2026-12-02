@@ -8,7 +8,8 @@ numbers are printed):
 Variants (pick with --only, comma-separated):
   threads   one process, torch threads 2 … 12 / all cores           (the current set-up: ALIGN_THREADS)
   procs     2 / 3 / 4 / 6 processes sharing the chunks, cores ÷ processes threads each (12 cores: 2×6 … 6×2)
-  int8      dynamic int8 quantization of the Linear layers (output changes a little)
+  int8      dynamic int8 quantization of the Linear layers (output changes a little). Without AVX2
+            (Mac Pro 2013) the fbgemm/x86/onednn engines kill the process (Illegal instruction, exit 132)
   onnx      ONNX Runtime, if installed (pip install onnxruntime onnx in the container; not kept)
 
 Every variant's log-probs are compared with the reference (one process, ALIGN_THREADS threads):
