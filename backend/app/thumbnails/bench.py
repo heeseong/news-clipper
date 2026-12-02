@@ -2,6 +2,8 @@
 
     sudo docker compose exec -T worker-media python -m app.thumbnails.bench <job id> <clip id> [<clip id> ...]
 
+(or, before this file is deployed, piped in: ... python - <job id> <clip id> ... < bench.py)
+
 For each clip: the candidates as the step makes them now, counting the frame extractions (each is
 its own ffmpeg run that decodes the original from COARSE seconds before the frame), then the same
 with less decoding before each frame. Prints the time, the number of extractions, and whether the
@@ -23,8 +25,8 @@ from app.media.ffmpeg import ProbeResult
 from app.models import Clip, Job
 from app.storage import JobFiles
 
-from . import candidates as cand
-from .service import clip_ranges
+from app.thumbnails import candidates as cand
+from app.thumbnails.service import clip_ranges
 
 
 def run(src: Path, probe: ProbeResult, r, cuts: list[float], coarse: float, work: Path) -> tuple[float, int, list]:
