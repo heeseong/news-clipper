@@ -24,6 +24,8 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
+# The app is copied, not installed: processes started with "spawn" (ALIGN_PROCESSES) import it from here
+ENV PYTHONPATH=/app
 
 # Dependencies first so code changes do not reinstall them.
 COPY --from=wheels /wheels /wheels

@@ -95,7 +95,9 @@ services:
       context: ./backend
       target: align
     image: news-clipper-align
-    command: ["celery", "-A", "app.worker", "worker", "-Q", "align", "-c", "${ALIGN_CONCURRENCY:-1}", "-n", "align@%h"]
+    # One job at a time in the worker's own process (solo): the acoustic model may start its own
+    # processes (ALIGN_PROCESSES), which a prefork child is not allowed to do.
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "align", "--pool=solo", "-n", "align@%h"]
     volumes:
       - storage:/data/storage
       - models:/data/models
