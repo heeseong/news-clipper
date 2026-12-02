@@ -53,7 +53,8 @@ def run(src: Path, probe: ProbeResult, r, cuts: list[float], coarse: float, work
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("job", type=int)
-    ap.add_argument("clips", type=int, nargs="+", help="clip ids (the number at the end of the editor URL)")
+    ap.add_argument("clips", type=int, nargs="+",
+                    help="clip ids (the number at the end of the editor URL) or item numbers of this job")
     ap.add_argument("--coarse", type=float, nargs="+", default=[seek.COARSE, 1.0, 0.5])
     args = ap.parse_args()
 
@@ -64,8 +65,18 @@ def main() -> None:
     cuts, _ = load_signals(files.scenes, files.silences)
     with session_scope() as s:
         src = Path(s.get(Job, args.job).source_path)
-        ranges = clip_ranges(s, args.job, args.clips)
-        names = {c.id: c.rundown_item.item_no for c in s.scalars(select(Clip).where(Clip.id.in_(args.clips)))}
+        clips = s.scalars(select(Clip).where(Clip.job_id == args.job)).all()
+        by_id = {c.id: c for c in clips}
+        by_item = {c.rundown_item.item_no: c for c in clips}
+        chosen = [by_id.get(n) or by_item.get(n) for n in args.clips]
+        missing = [n for n, c in zip(args.clips, chosen, strict=True) if c is None]
+        if missing:
+            raise SystemExit(f"job {args.job} has no clip or item {missing}")
+        ids = [c.id for c in chosen]
+        ranges = clip_ranges(s, args.job, ids)
+        names = {c.id: c.rundown_item.item_no for c in chosen}
+        if len(ranges) < len(ids):
+            print("(clips without a range are left out)")
     print(f"job {args.job}: {probe.width}x{probe.height} {'interlaced' if probe.interlaced else 'progressive'} "
           f"{probe.fps:.2f} fps · {src.name}")
     print(f"{'clip':>5} {'item':>4} {'kind':<6} {'len s':>6} {'coarse':>6} {'seconds':>8} {'frames':>6}  first pick / same top 3")

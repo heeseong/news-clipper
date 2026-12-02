@@ -410,3 +410,6 @@ def test_thumbnail_bench_runs(job_with_source, capsys, monkeypatch):
     bench.main()
     out = capsys.readouterr().out
     assert out.count("\n") >= 2 + 2 * len(ids) and "frames" in out
+    monkeypatch.setattr(sys, "argv", ["bench", str(job_id), "1", "--coarse", "3"])  # an item number
+    bench.main()
+    assert " report " in capsys.readouterr().out
