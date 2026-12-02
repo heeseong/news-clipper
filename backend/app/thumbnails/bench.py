@@ -1,13 +1,13 @@
 """Where the thumbnails step spends its time, on a few clips of a job (run on the server).
 
-    sudo docker compose exec -T worker-media python -m app.thumbnails.bench <job id> <clip id> [<clip id> ...]
+    sudo docker compose exec -T worker-media python -m app.thumbnails.bench <job id> <clip or item no> ...
 
-(or, before this file is deployed, piped in: ... python - <job id> <clip id> ... < bench.py)
+(or, before this file is deployed, piped in: ... python - <job id> <clip or item no> ... < bench.py)
 
-For each clip: the candidates as the step makes them now, counting the frame extractions (each is
-its own ffmpeg run that decodes the original from COARSE seconds before the frame), then the same
-with less decoding before each frame. Prints the time, the number of extractions, and whether the
-chosen frames stay the same. Writes nothing to the job (frames go to /tmp).
+For each clip the candidates are made twice: "before" imitates the step until 2026-12-02 (3 s
+decoded before each frame, 4 frames at once, the brief scan one ffmpeg run per frame), "now" is the
+current step. Prints the time, the number of ffmpeg runs, and whether the chosen frames are the
+same. Writes nothing to the job (frames go to /tmp).
 """
 
 from __future__ import annotations
@@ -27,27 +27,43 @@ from app.storage import JobFiles
 from app.thumbnails import candidates as cand
 from app.thumbnails.service import clip_ranges
 
+SETUPS = {
+    "before": {"CANDIDATE_LEAD": seek.COARSE, "CANDIDATE_WORKERS": 4, "SCAN_BATCH": 1},
+    "now": {},
+}
 
-def run(src: Path, probe: ProbeResult, r, cuts: list[float], coarse: float, work: Path) -> tuple[float, int, list]:
+
+def run(src: Path, probe: ProbeResult, r, cuts: list[float], setup: dict, work: Path) -> tuple[float, int, list]:
     shutil.rmtree(work, ignore_errors=True)
     calls = 0
-    real = cand.extract_frame
+    real_one, real_many = cand.extract_frame, cand.extract_frames
 
-    def counting(*a, **kw):
+    def one(*a, **kw):
         nonlocal calls
         calls += 1
-        return real(*a, **kw)
+        return real_one(*a, **kw)
 
-    cand.extract_frame = counting
-    old = seek.COARSE
-    seek.COARSE = coarse
+    def many(*a, **kw):
+        nonlocal calls
+        calls += 1
+        return real_many(*a, **kw)
+
+    saved = {k: getattr(cand, k) for k in setup}
+    workers = cand.find_candidates.__kwdefaults__["threads"]
+    cand.extract_frame, cand.extract_frames = one, many
+    for k, v in setup.items():
+        setattr(cand, k, v)
+    if "CANDIDATE_WORKERS" in setup:
+        cand.find_candidates.__kwdefaults__["threads"] = setup["CANDIDATE_WORKERS"]
     try:
         started = time.monotonic()
         picked = cand.choose(src, probe, r.kind, r.start, r.end, cuts, r.lead_end, work, 6, 12)
         return time.monotonic() - started, calls, picked
     finally:
-        cand.extract_frame = real
-        seek.COARSE = old
+        cand.extract_frame, cand.extract_frames = real_one, real_many
+        for k, v in saved.items():
+            setattr(cand, k, v)
+        cand.find_candidates.__kwdefaults__["threads"] = workers
 
 
 def main() -> None:
@@ -55,7 +71,6 @@ def main() -> None:
     ap.add_argument("job", type=int)
     ap.add_argument("clips", type=int, nargs="+",
                     help="clip ids (the number at the end of the editor URL) or item numbers of this job")
-    ap.add_argument("--coarse", type=float, nargs="+", default=[seek.COARSE, 1.0, 0.5])
     args = ap.parse_args()
 
     files = JobFiles(args.job)
@@ -79,16 +94,19 @@ def main() -> None:
             print("(clips without a range are left out)")
     print(f"job {args.job}: {probe.width}x{probe.height} {'interlaced' if probe.interlaced else 'progressive'} "
           f"{probe.fps:.2f} fps · {src.name}")
-    print(f"{'clip':>5} {'item':>4} {'kind':<6} {'len s':>6} {'coarse':>6} {'seconds':>8} {'frames':>6}  first pick / same top 3")
+    print(f"{'clip':>5} {'item':>4} {'kind':<6} {'len s':>6} {'setup':<7} {'seconds':>8} {'ffmpeg':>6}  first pick / same top 3")
+    totals = {name: 0.0 for name in SETUPS}
     for r in ranges:
         ref = None
-        for coarse in args.coarse:
-            secs, calls, picked = run(src, probe, r, cuts, coarse, Path(f"/tmp/thumbbench/{r.clip_id}-{coarse}"))
+        for name, setup in SETUPS.items():
+            secs, calls, picked = run(src, probe, r, cuts, setup, Path(f"/tmp/thumbbench/{r.clip_id}-{name}"))
+            totals[name] += secs
             times = [round(c.time, 2) for c in picked[:3]]
             same = "" if ref is None else ("same" if times == ref else f"differs (was {ref})")
             ref = ref or times
-            print(f"{r.clip_id:>5} {names.get(r.clip_id, '?'):>4} {r.kind:<6} {r.end - r.start:6.1f} {coarse:6.1f} "
+            print(f"{r.clip_id:>5} {names.get(r.clip_id, '?'):>4} {r.kind:<6} {r.end - r.start:6.1f} {name:<7} "
                   f"{secs:8.1f} {calls:6d}  {times} {same}")
+    print("total: " + ", ".join(f"{k} {v:.1f} s" for k, v in totals.items()))
     shutil.rmtree("/tmp/thumbbench", ignore_errors=True)
 
 

@@ -28,14 +28,17 @@ class Window:
     audio_trim: str
 
 
-def window(src: Path, probe: ProbeResult, start: float, end: float | None = None) -> Window:
+def window(src: Path, probe: ProbeResult, start: float, end: float | None = None, coarse: float | None = None) -> Window:
+    """`coarse`: seconds decoded before `start` (default COARSE). Less is faster but may land late
+    on MPEG-TS; thumbnail candidates use 0.5 (2026-12-02: same picks, 30 % faster on the server)."""
+    coarse = COARSE if coarse is None else coarse
     base = probe.start_time
     frame = 1 / probe.fps if probe.fps else 0.04
     v_start = base + start - frame + 0.001
     v_end = f":end={base + end:.6f}" if end is not None else ""
     a_end = f":end={base + end:.6f}" if end is not None else ""
     return Window(
-        input_args=["-ss", f"{max(0.0, start - COARSE):.3f}", "-copyts", "-i", str(src)],
+        input_args=["-ss", f"{max(0.0, start - coarse):.3f}", "-copyts", "-i", str(src)],
         video_trim=f"trim=start={v_start:.6f}{v_end},setpts=PTS-STARTPTS",
         audio_trim=f"atrim=start={base + start:.6f}{a_end},asetpts=PTS-STARTPTS",
     )

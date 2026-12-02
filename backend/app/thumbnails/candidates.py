@@ -137,23 +137,60 @@ def candidate_times(
     return out
 
 
-def frame_filter(probe: ProbeResult) -> str:
-    """Square pixels, fit in 1280x720 and pad (4:3 or odd sizes get bars)."""
-    parts = [DEINTERLACE] if probe.interlaced else []
-    parts += [
+# Seconds decoded before a candidate frame (app/media/seek.py COARSE is 3 for exact render starts).
+# 2026-12-02, production server (HD MXF): 3 → 0.5 s made candidates 30 % faster with the same picks.
+CANDIDATE_LEAD = 0.5
+CANDIDATE_WORKERS = 6  # frames extracted at once (the step runs alone after alignment)
+SCAN_BATCH = 20  # brief scan frames decoded per ffmpeg run
+
+
+def _fit() -> list[str]:
+    return [
         "scale=trunc(iw*sar/2)*2:ih",
         "setsar=1",
         f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease",
         f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2",
     ]
-    return ",".join(parts)
 
 
-def extract_frame(src: Path, probe: ProbeResult, t: float, out: Path, timeout: float = 120) -> Path:
+def frame_filter(probe: ProbeResult) -> str:
+    """Square pixels, fit in 1280x720 and pad (4:3 or odd sizes get bars)."""
+    return ",".join(([DEINTERLACE] if probe.interlaced else []) + _fit())
+
+
+def extract_frames(src: Path, probe: ProbeResult, t0: float, step: float, count: int, out_dir: Path,
+                   timeout: float = 300) -> list[tuple[float, Path]]:
+    """The frames on screen at t0, t0 + step, … (`count` of them) from one decode of the original.
+
+    Same frames as extract_frame at each time: the first frame whose pts is past `time - 1 frame`
+    (the one on screen at `time`). Deinterlaced before picking, so each frame is deinterlaced
+    with its real neighbours as in extract_frame."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frame = 1 / probe.fps if probe.fps else 0.04
+    w = window(src, probe, t0, coarse=CANDIDATE_LEAD)
+    first = probe.start_time + t0 - frame + 0.001
+    trim = f"trim=start={first:.6f}"  # original timestamps (-copyts), not reset: `t` below is absolute
+    pick = f"select='gte(t\\,{first:.6f}+{step:.6f}*selected_n)'"
+    chain = [trim, *([DEINTERLACE] if probe.interlaced else []), pick, *_fit()]
+    pattern = out_dir / "s%03d.jpg"
+    for old in out_dir.glob("s*.jpg"):
+        old.unlink()
+    run_ffmpeg(
+        [*w.input_args, "-map", "0:v:0", "-vf", ",".join(chain), "-fps_mode", "passthrough",
+         "-frames:v", str(count), "-q:v", "2", str(pattern)],
+        timeout=timeout,
+    )  # fmt: skip
+    return [(round(t0 + k * step, 3), out_dir / f"s{k + 1:03d}.jpg") for k in range(count)
+            if (out_dir / f"s{k + 1:03d}.jpg").exists()]
+
+
+def extract_frame(src: Path, probe: ProbeResult, t: float, out: Path, timeout: float = 120,
+                  lead: float | None = None) -> Path:
     """The frame of the original on screen at `t` seconds from the file start (app/media/seek.py:
-    the same frames the final render starts on)."""
+    the same frames the final render starts on). `lead`: seconds decoded before it (default: the
+    render's COARSE; candidates use CANDIDATE_LEAD)."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    w = window(src, probe, t)
+    w = window(src, probe, t, coarse=lead)
     run_ffmpeg(
         [*w.input_args, "-map", "0:v:0", "-vf", f"{w.video_trim},{frame_filter(probe)}",
          "-frames:v", "1", "-q:v", "2", str(out)],
@@ -242,7 +279,7 @@ def find_candidates(
     *,
     kind: str = "report",
     detect_faces: bool = True,
-    threads: int = 4,
+    threads: int = CANDIDATE_WORKERS,
     on_progress: Callable[[float], None] | None = None,
 ) -> list[Candidate]:
     """Extract and score every candidate frame; returns the best `n` (frames in `work_dir`)."""
@@ -253,7 +290,7 @@ def find_candidates(
 
     def grab(c: Candidate) -> None:
         nonlocal done
-        extract_frame(src, probe, c.time, c.path)
+        extract_frame(src, probe, c.time, c.path, lead=CANDIDATE_LEAD)
         done += 1
         if on_progress:
             on_progress(done / max(1, len(times)))
@@ -269,7 +306,7 @@ def find_candidates(
 CAPTION_ON = 0.5  # caption score that counts as "the caption is on screen"
 SCAN_STEP = 0.5
 SCAN_SECONDS = 30.0  # a brief's anchor shot plus the caption's appearance fit in this
-CAPTION_SETTLE = 0.5  # after the caption appears (it may still be fading or sliding in)
+CAPTION_SETTLE = 0.5  # after the caption appears (it may still be fading or sliding in); = SCAN_STEP
 # Mean absolute difference (0..255, blurred 64x36 grey, upper 65% of the picture) from the first
 # frame of the clip above which the anchor shot is over. 11-16 뉴스데스크: anchor shot 0–2,
 # footage 23–100 (the cut to footage is often a dissolve that scene detection misses).
@@ -304,35 +341,54 @@ def scan_brief(src: Path, probe: ProbeResult, start: float, end: float, work_dir
     caption is still there."""
     work_dir.mkdir(parents=True, exist_ok=True)
     stop = min(end - NEAR_CUT, start + SCAN_SECONDS)
-    t = start + AFTER_CUT
-    if t >= stop:
+    t0 = start + AFTER_CUT
+    if t0 >= stop:
         return BriefScan(None, None)
-    ref = _anchor_view(extract_frame(src, probe, t, work_dir / "ref.jpg"))
+    # Frames every SCAN_STEP from t0, decoded SCAN_BATCH at a time (one ffmpeg run per batch instead
+    # of one per frame, 2026-12-02). The frame after the last scanned one may be needed to let the
+    # caption settle (CAPTION_SETTLE == SCAN_STEP), so it is allowed up to end - NEAR_CUT.
+    last = end - NEAR_CUT
+    n_total = int((min(stop + CAPTION_SETTLE, last) - t0) / SCAN_STEP - 1e-9) + 1
+    frames: list[tuple[float, Path]] = []
+
+    def frame_at(k: int) -> tuple[float, Path] | None:
+        while k >= len(frames):
+            got = len(frames)
+            if got >= n_total:
+                return None
+            batch = extract_frames(src, probe, t0 + got * SCAN_STEP, SCAN_STEP, min(SCAN_BATCH, n_total - got),
+                                   work_dir / f"b{got:03d}")
+            if not batch:
+                return None
+            frames.extend((round(t0 + (got + j) * SCAN_STEP, 3), p) for j, (_, p) in enumerate(batch))
+        return frames[k]
+
+    first = frame_at(0)
+    if first is None:
+        return BriefScan(None, None)
+    ref = _anchor_view(first[1])
     footage_start = None
-    i = 0
-    t += SCAN_STEP
-    while t < stop:
-        path = extract_frame(src, probe, t, work_dir / f"scan{i:02d}.jpg")
+    k = 1
+    while (f := frame_at(k)) is not None and f[0] < stop:
+        t, path = f
         if footage_start is None:
             if float(np.abs(_anchor_view(path) - ref).mean()) < ANCHOR_DIFF:
-                t += SCAN_STEP
-                i += 1
+                k += 1
                 continue
             footage_start = round(t, 3)
         m = measure(path, None)
         if m["caption"] >= CAPTION_ON:
-            if t + CAPTION_SETTLE < end - NEAR_CUT:
-                settled = extract_frame(src, probe, t + CAPTION_SETTLE, work_dir / f"scan{i:02d}s.jpg")
-                ms = measure(settled, None)
+            nxt = frame_at(k + 1)
+            if nxt is not None and nxt[0] < last:
+                ms = measure(nxt[1], None)
                 if ms["caption"] >= CAPTION_ON:
-                    t, path, m = t + CAPTION_SETTLE, settled, ms
+                    t, path, m = nxt[0], nxt[1], ms
             c = Candidate(round(t, 3), -1, False, path)
             c.details = {"rule": 1.0, "caption": m["caption"]} | {
                 k: round(v, 2) for k, v in m.items() if k != "caption"
             }
             return BriefScan(footage_start, c)
-        t += SCAN_STEP
-        i += 1
+        k += 1
     return BriefScan(footage_start, None)
 
 
