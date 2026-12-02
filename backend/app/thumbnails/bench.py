@@ -24,7 +24,6 @@ from app.media import seek
 from app.media.ffmpeg import ProbeResult
 from app.models import Clip, Job
 from app.storage import JobFiles
-
 from app.thumbnails import candidates as cand
 from app.thumbnails.service import clip_ranges
 
