@@ -97,7 +97,7 @@ cd backend && .venv/bin/python ../eval/tools/score_alignment.py ../eval/data/<�
 ## 운영 서버 (2026-11-30)
 - 사용자의 Mac Pro (Late 2013, Xeon 12코어 Ivy Bridge·AVX2 없음, 64GB)에 Linux + Docker로 설치, 위치 `/opt/news-clipper`, `sudo docker compose`. 이 세션에서는 접속할 수 없다 → 명령을 안내하고 결과(화면·JSON·로그)를 받는다. 명령은 `cd /opt/news-clipper` 뒤에 실행하게 안내한다
 - 녹화본은 사내 PC에서 서버 웹 화면으로 올린다(세션에 올리지 않음). 영상은 서버 밖으로 나오지 않으니 작업·클립·정렬 JSON(`plan.md` M9 절의 명령)으로 분석한다
-- 정렬은 PyTorch CPU capability `DEFAULT`로 돈다(느림). `ALIGN_THREADS`를 10 안팎으로
+- 정렬은 PyTorch CPU capability `DEFAULT`로 돈다(느림). 서버 측정(2026-12-02, `app/align/bench.py`): `ALIGN_PROCESSES=3`, `ALIGN_THREADS=8`이 가장 빠르다(1×10 대비 1.65배, 결과 동일). 정렬 워커는 `--pool=solo`(여러 프로세스를 띄우기 위해), 음성 모델은 정렬용 오디오가 나오면 프록시와 동시에 시작한다(`align/cache.py`)
 
 ## PoC에서 배운 주의점 (구현 시 지킬 것)
 - ctc-segmentation의 문장 구간은 앞뒤로 최대 0.5초 늘어나 있다. 첫·마지막 **글자 시각**을 쓴다

@@ -100,3 +100,18 @@ def test_precompute_task_tolerates_errors(files, monkeypatch):
     monkeypatch.setattr(acoustic, "compute_logprobs", broken)
     assert precompute_logprobs(901) == "failed"
     assert precompute_logprobs(999) == "no-audio"
+
+
+def test_process_pool_falls_back_to_this_process(monkeypatch):
+    """A Celery prefork child may not start processes: the chunks are computed here instead."""
+    import concurrent.futures
+
+    import numpy as np
+
+    class Refusing:
+        def __init__(self, *a, **kw):
+            raise AssertionError("daemonic processes are not allowed to have children")
+
+    monkeypatch.setattr(concurrent.futures, "ProcessPoolExecutor", Refusing)
+    assert acoustic._run_in_pool("m", 3, 8, [np.zeros(10)], None) is None
+    assert acoustic._pools == {}

@@ -54,6 +54,99 @@ def load_model(model_id: str) -> tuple[Any, Any]:
         return _loaded[model_id]
 
 
+def load_processor(model_id: str) -> Any:
+    """The tokenizer/feature extractor only (the vocabulary and the blank id), without the model."""
+    with _lock:
+        if model_id in _loaded:
+            return _loaded[model_id][0]
+    if model_id not in _processors:
+        os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+        try:
+            from transformers import Wav2Vec2Processor
+
+            _processors[model_id] = Wav2Vec2Processor.from_pretrained(model_id)
+        except (ImportError, OSError) as e:
+            raise ModelUnavailable(f"정렬 모델을 불러오지 못했습니다 ({model_id}): {e}") from e
+    return _processors[model_id]
+
+
+_processors: dict[str, Any] = {}
+
+
+def _logits_fn(model_id: str) -> Callable[[np.ndarray], np.ndarray]:
+    import torch
+
+    processor, model = load_model(model_id)
+
+    def logits(x: np.ndarray) -> np.ndarray:
+        inp = processor(x, sampling_rate=SAMPLE_RATE, return_tensors="pt").input_values
+        with torch.inference_mode():
+            return torch.log_softmax(model(inp).logits[0], dim=-1).numpy()
+
+    return logits
+
+
+def _run_here(model_id: str, threads: int, chunks: list[np.ndarray], on_progress) -> list[np.ndarray]:
+    import torch
+
+    torch.set_num_threads(threads)
+    logits = _logits_fn(model_id)
+    outs = []
+    for k, x in enumerate(chunks, 1):
+        outs.append(logits(x))
+        if on_progress:
+            on_progress(k / len(chunks))
+    return outs
+
+
+# One pool per (model, processes, threads), kept for the worker's lifetime so the model is loaded
+# once per pool process, not per job.
+_pools: dict[tuple[str, int, int], Any] = {}
+_pool_fn: dict[str, Callable[[np.ndarray], np.ndarray]] = {}
+
+
+def _pool_init(model_id: str, threads: int) -> None:
+    import torch
+
+    torch.set_num_threads(threads)
+    _pool_fn["logits"] = _logits_fn(model_id)
+
+
+def _pool_chunk(x: np.ndarray) -> np.ndarray:
+    return _pool_fn["logits"](x)
+
+
+def _run_in_pool(
+    model_id: str, processes: int, threads: int, chunks: list[np.ndarray], on_progress
+) -> list[np.ndarray] | None:
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+    from multiprocessing import get_context
+
+    key = (model_id, processes, threads)
+    try:
+        pool = _pools.get(key)
+        if pool is None:
+            pool = ProcessPoolExecutor(processes, mp_context=get_context("spawn"), initializer=_pool_init,
+                                       initargs=(model_id, threads))
+            _pools[key] = pool
+        futures = [pool.submit(_pool_chunk, x) for x in chunks]
+        outs = []
+        for k, f in enumerate(futures, 1):
+            outs.append(f.result())
+            if on_progress:
+                on_progress(k / len(chunks))
+        return outs
+    except (AssertionError, BrokenProcessPool, OSError) as e:
+        # AssertionError: "daemonic processes are not allowed to have children" (Celery prefork)
+        log.warning("alignment process pool unavailable, computing in this process",
+                    extra={"error": f"{type(e).__name__}: {e}"[:200]})
+        bad = _pools.pop(key, None)
+        if bad is not None:
+            bad.shutdown(wait=False, cancel_futures=True)
+        return None
+
+
 FAKE_SILENT = "fake:silent"
 
 
@@ -96,37 +189,43 @@ def compute_logprobs(
     chunk_seconds: float = 20.0,
     context_seconds: float = 1.0,
     threads: int = 4,
+    processes: int = 1,
     on_progress: Callable[[float], None] | None = None,
 ) -> LogProbs:
     """Log-probabilities for a 16 kHz mono WAV, computed in chunks with a little context on each
     side so chunk edges are not cut mid-syllable (same method as eval/poc/compute_logits.py).
+
+    `processes` > 1 shares the chunks among that many worker processes with `threads` torch threads
+    each (2026-12-01: 3 × 8 on the production server's 24 hardware threads is 1.65 × as fast as one
+    process with 10, with the same output — app/align/bench.py). Falls back to this process when the
+    pool cannot start (a Celery prefork child may not have children: run the align worker with
+    --pool=solo).
 
     ALIGN_MODEL=fake:silent hears nothing (every item is NOT_FOUND and needs a manual range): the
     Fake for end-to-end tests and machines without PyTorch."""
     if model_id == FAKE_SILENT:
         return silent(wav)
     import soundfile as sf
-    import torch
 
-    processor, model = load_model(model_id)
-    torch.set_num_threads(threads)
     audio, sr = sf.read(str(wav), dtype="float32")
     if sr != SAMPLE_RATE:
         raise ValueError(f"정렬용 오디오는 16 kHz여야 합니다 ({sr} Hz)")
     if audio.ndim > 1:
         audio = audio.mean(axis=1)
     step, ctx = int(chunk_seconds * sr), int(context_seconds * sr)
+    spans = chunk_spans(len(audio), step, ctx)
+    outs = None
+    if processes > 1:
+        outs = _run_in_pool(model_id, processes, threads, [audio[lo:hi] for _, lo, hi in spans], on_progress)
+    if outs is None:
+        outs = _run_here(model_id, threads, [audio[lo:hi] for _, lo, hi in spans], on_progress)
+    processor = load_processor(model_id)
     parts: list[np.ndarray] = []
-    for i, lo, hi in chunk_spans(len(audio), step, ctx):
-        x = processor(audio[lo:hi], sampling_rate=sr, return_tensors="pt").input_values
-        with torch.inference_mode():
-            lp = torch.log_softmax(model(x).logits[0], dim=-1).numpy()
+    for (i, lo, hi), lp in zip(spans, outs, strict=True):
         fps = lp.shape[0] / ((hi - lo) / sr)
         a0 = int(round((i - lo) / sr * fps))
         a1 = a0 + int(round(min(step, len(audio) - i) / sr * fps))
         parts.append(lp[a0:a1])
-        if on_progress:
-            on_progress(min(1.0, (i + step) / len(audio)))
     lpz = np.concatenate(parts) if parts else np.zeros((0, 1), dtype=np.float32)
     vocab = [k for k, _ in sorted(processor.tokenizer.get_vocab().items(), key=lambda kv: kv[1])]
     frame_sec = len(audio) / sr / max(1, lpz.shape[0])

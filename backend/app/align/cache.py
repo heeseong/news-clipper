@@ -97,6 +97,7 @@ def get_logprobs(
             s.align_model,
             chunk_seconds=s.align_chunk_seconds,
             threads=s.align_threads,
+            processes=s.align_processes,
             on_progress=progress,
         )
         if not files.align_audio.exists():

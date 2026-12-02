@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # Alignment (spec 5.5). The model runs locally on CPU (needs the `model` extra).
     align_model: str = "kresnik/wav2vec2-large-xlsr-korean"
     align_threads: int = 4
+    # Worker processes for the acoustic model, each with align_threads threads (needs the align
+    # worker on --pool=solo). Production server (12 cores / 24 threads): 3 × 8 (app/align/bench.py)
+    align_processes: int = 1
     align_chunk_seconds: float = 20.0
     # Start the acoustic model right after the alignment audio, in parallel with the proxy (2026-12-01)
     align_precompute: bool = True

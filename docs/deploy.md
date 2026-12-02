@@ -155,7 +155,7 @@ docker compose exec -T api sh -c 'cd "$STORAGE_ROOT" && tar xzf -' < /backup/new
 
 `docker compose` 명령은 **설치 폴더(`/opt/news-clipper`)에서** 실행한다. 다른 폴더에서는 `no configuration file provided: not found`가 나온다. `sudo` 없이 쓰려면 `sudo usermod -aG docker $USER` 뒤 다시 로그인한다.
 
-오래된 CPU(예: Mac Pro 2013의 Ivy Bridge Xeon, AVX2 없음)에서도 돈다. 확인: `docker compose exec worker-align python -c "import torch; print(torch.__version__, torch.backends.cpu.get_cpu_capability())"` → 버전과 `DEFAULT`/`AVX2`가 나오면 정상(`Illegal instruction`이면 PyTorch 버전 문제). AVX2가 없으면 정렬이 느리므로 `.env`에 `ALIGN_THREADS=`코어 수에 가깝게(예: 12코어면 10), 렌더가 느리면 `RENDER_PRESET=veryfast`.
+오래된 CPU(예: Mac Pro 2013의 Ivy Bridge Xeon, AVX2 없음)에서도 돈다. 확인: `docker compose exec worker-align python -c "import torch; print(torch.__version__, torch.backends.cpu.get_cpu_capability())"` → 버전과 `DEFAULT`/`AVX2`가 나오면 정상(`Illegal instruction`이면 PyTorch 버전 문제). 정렬 속도는 `docker compose exec -T worker-align python -m app.align.bench <작업번호>`로 재고 `.env`의 `ALIGN_PROCESSES`×`ALIGN_THREADS`를 정한다(Mac Pro 2013, 12코어·24스레드: `ALIGN_PROCESSES=3`, `ALIGN_THREADS=8` — 1 프로세스 × 10 스레드보다 1.65배, 결과 동일). 렌더가 느리면 `RENDER_PRESET=veryfast`.
 
 ```bash
 docker compose logs -f api worker-publish     # JSON 한 줄씩
