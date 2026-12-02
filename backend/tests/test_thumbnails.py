@@ -394,3 +394,48 @@ def test_texture_and_inset_without_a_plate_are_not_a_caption(tmp_path: Path):
     for name, frame in (("grass", img), ("sky", bright)):
         Image.fromarray(frame).save(tmp_path / f"{name}.jpg")
         assert measure(tmp_path / f"{name}.jpg", None)["caption"] < CAPTION_ON, name
+
+
+def test_thumbnail_bench_runs(job_with_source, capsys, monkeypatch):
+    """app/thumbnails/bench.py (server diagnostics) runs on a job and leaves the job untouched."""
+    import sys
+
+    from app.thumbnails import bench
+
+    job_id, _ = job_with_source
+    tasks.start_job(job_id)
+    with session_scope() as s:
+        ids = [c.id for c in s.query(Clip).filter_by(job_id=job_id) if not c.needs_manual_range][:2]
+    monkeypatch.setattr(sys, "argv", ["bench", str(job_id), *map(str, ids)])
+    bench.main()
+    out = capsys.readouterr().out
+    assert out.count("\n") >= 2 + 2 * len(ids) and "ffmpeg" in out and "differs" not in out
+    monkeypatch.setattr(sys, "argv", ["bench", str(job_id), "1"])  # an item number
+    bench.main()
+    assert " report " in capsys.readouterr().out
+
+
+def test_extract_frames_matches_extract_frame(tmp_path: Path):
+    """One decode for a run of frames (brief scan, 2026-12-02) picks the same frames as one ffmpeg run
+    per frame, also on MPEG-TS whose timestamps do not start at 0."""
+    import subprocess
+
+    import cv2
+
+    from app.media.ffmpeg import probe
+    from app.thumbnails.candidates import extract_frame, extract_frames
+    from tests.fixtures.synthetic import ffmpeg_available
+
+    if not ffmpeg_available():
+        pytest.skip("ffmpeg not installed")
+    for name, extra in (("p.mp4", []), ("p.ts", ["-output_ts_offset", "1.4", "-f", "mpegts"])):
+        src = tmp_path / name
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=6",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "12", *extra, str(src)], check=True)
+        p = probe(src)
+        got = extract_frames(src, p, 1.0, 0.5, 6, tmp_path / f"b_{name}")
+        assert [t for t, _ in got] == [1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+        for t, path in got:
+            one = extract_frame(src, p, t, tmp_path / f"one_{name}_{t}.jpg")
+            diff = np.abs(cv2.imread(str(path)).astype(float) - cv2.imread(str(one)).astype(float)).mean()
+            assert diff < 0.5, (name, t, diff)
