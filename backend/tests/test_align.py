@@ -586,7 +586,8 @@ def test_music_at_the_end_does_not_pull_the_last_brief(monkeypatch):
     assert a.flags == [] and a.onset == pytest.approx(marks["a_start"], abs=ONSET_TOL)
     assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
     monkeypatch.setattr(aligner, "SHORT_WINDOWS", ())
-    assert aligner.Flag.LOW_CONFIDENCE in align_rundown(lp, items, [])[1].flags  # without them
+    monkeypatch.setattr(aligner, "NONSPEECH_SECONDS", 1e9)
+    assert aligner.Flag.LOW_CONFIDENCE in align_rundown(lp, items, [])[1].flags  # without either
 
 
 def test_partly_read_item_ends_at_the_cut_after_its_last_words():
@@ -605,3 +606,31 @@ def test_partly_read_item_ends_at_the_cut_after_its_last_words():
     early = last.onset + 1.0
     b = boundaries.decide_boundaries([a], {1}, set(), {1: items[0].planned_seconds}, [early], [], lp, FPS)[0]
     assert b.end_snap == "align"
+
+
+def test_text_placed_on_music_with_a_good_score_is_rejected(monkeypatch):
+    """11-23 뉴스데스크 13번: a window reaching into the closing bumper's music put the brief on the
+    music with a good score (median −2.2), and it passed. The model hears nothing there (flat output):
+    the heard check rejects it, and the window ended before the music finds the brief."""
+    lp, items, marks = _read([0, 1, 2], tail=0.0)
+    music = lp.end
+    n = int(round(15.0 / FRAME))
+    flat = np.full((n, lp.lpz.shape[1]), -4.0, np.float32)
+    flat[:, lp.blank] = -0.05
+    lp = LogProbs(np.vstack([lp.lpz, flat]), lp.frame_sec, 0.0, lp.vocab, lp.blank)
+    real = aligner.align_texts
+
+    def good_score_on_music(lp_, t0, t1, texts, full_search):
+        if t1 > music + 3.0:  # spread over the music, scoring well
+            span = (min(t1, lp_.end) - music - 1.0) / len(texts)
+            return [(music + 0.5 + k * span, music + 0.5 + (k + 1) * span - 0.1, -2.0) for k in range(len(texts))]
+        return real(lp_, t0, t1, texts, full_search)
+
+    monkeypatch.setattr(aligner, "align_texts", good_score_on_music)
+    a, b = align_rundown(lp, items, [])
+    assert b.flags == [] and b.onset == pytest.approx(marks["b_start"], abs=ONSET_TOL)
+    # Without the heard check and the window before the music, the music placement passes.
+    monkeypatch.setattr(aligner, "HEARD_MIN", 0.0)
+    monkeypatch.setattr(aligner, "NONSPEECH_SECONDS", 1e9)
+    b = align_rundown(lp, items, [])[1]
+    assert b.flags == [] and b.onset > music
