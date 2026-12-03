@@ -241,7 +241,7 @@ function Editor({ jobId, fps, duration, clip, clips }: { jobId: number; fps: num
         </h1>
         <span className={`tag status-${clip.status}`}>{CLIP_STATUS_LABEL[clip.status] ?? clip.status}</span>
         {/* Kept at the top right whatever the title's length (2026-12-03) */}
-        <span className="editor-nav small">
+        <span className="editor-nav">
           <span className="muted">
             {index + 1} / {clips.length}
           </span>
