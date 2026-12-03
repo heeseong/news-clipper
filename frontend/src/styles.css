@@ -624,6 +624,20 @@ div.rundown-preview.warn-box {
 }
 .editor-head h1 {
   font-size: 1.15rem;
+  min-width: 0;
+}
+/* Previous / next stay at the top right (also when a long title wraps) */
+.editor-nav {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  white-space: nowrap;
+  font-size: 1rem;
+}
+.btn-nav {
+  padding: 0.3rem 0.9rem;
+  font-size: 1rem;
 }
 .editor-grid {
   display: grid;
