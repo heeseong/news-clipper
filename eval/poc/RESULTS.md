@@ -360,4 +360,8 @@ music-only stretches are never needed in a clip.
   after the cut retries, a window ending before the first stretch of ≥ 8 s with no heard syllable
   (starting after half the planned length) is tried, then the shorter windows.
 - On job 4's log-probs (11-30) the results stay the same (13 aligned, 14 SCRIPT_PARTIAL, 15 rejected).
-  Job 9 itself: to check on its log-probs (requested) or by uploading again.
+  Job 9 on its own log-probs (from 1215 s), cuts and silences (`plan_clips`, item 12 onwards):
+  12 = 1228.1–1266.1 s, **13 = 1266.2–1304.7 s** (anchor cut → 14's anchor cut; aligned 1267.1–1302.1,
+  median −3.00), **14 = 1304.7–1334.6 s** (aligned 1305.8–1334.2, median −3.92), 15 (did not air)
+  rejected: placed on the music with median −2.11 but not heard. Matches the estimate from cuts and
+  silences (13 ≈ 1267–1302, 14 ≈ 1306–1334); the aired times are still to be confirmed by the user.
