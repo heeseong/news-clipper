@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     # Final render (spec 5.6 6-b). Fades are off by default (the first frame stays the reviewed one).
     render_max_height: int = 1080
     render_crf: int = 18
-    render_preset: str = "fast"
+    render_preset: str = "veryfast"  # server 2026-12-03: 1.57x faster than fast, -17% bitrate at CRF 18
     render_loudness: float = -14.0  # LUFS, EBU R128 loudnorm 2-pass
     render_fade_in: float = 0.0
     render_fade_out: float = 0.0

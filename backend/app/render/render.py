@@ -33,7 +33,7 @@ class RenderError(Exception):
 class RenderOptions:
     max_height: int = 1080
     crf: int = 18
-    preset: str = "fast"
+    preset: str = "veryfast"
     audio_bitrate: str = "192k"
     sample_rate: int = 48000
     loudness: float = -14.0  # integrated LUFS
