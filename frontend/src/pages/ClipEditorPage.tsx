@@ -240,10 +240,17 @@ function Editor({ jobId, fps, duration, clip, clips }: { jobId: number; fps: num
           {clip.item_no}. {clip.title}
         </h1>
         <span className={`tag status-${clip.status}`}>{CLIP_STATUS_LABEL[clip.status] ?? clip.status}</span>
-        <span className="muted small">
-          {index + 1} / {clips.length}{" "}
-          <button className="link" onClick={() => go(-1)} disabled={index <= 0}>이전(P)</button>{" "}
-          <button className="link" onClick={() => go(1)} disabled={index >= clips.length - 1}>다음(N)</button>
+        {/* Kept at the top right whatever the title's length (2026-12-03) */}
+        <span className="editor-nav small">
+          <span className="muted">
+            {index + 1} / {clips.length}
+          </span>
+          <button className="btn btn-nav" onClick={() => go(-1)} disabled={index <= 0}>
+            ← 이전(P)
+          </button>
+          <button className="btn btn-nav" onClick={() => go(1)} disabled={index >= clips.length - 1}>
+            다음(N) →
+          </button>
         </span>
       </div>
       {holder && <p className="error-box">{holder} — 읽기 전용으로 엽니다.</p>}
