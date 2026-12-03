@@ -628,8 +628,15 @@ function ChannelPicker({ channels, value, disabled, onChange }: { channels: Chan
       ) : (
         shown.map((c) => (
           <label key={c.id} className="small inline">
-            <input type="checkbox" checked={selected.includes(c.id)} disabled={disabled || c.status !== "active"} onChange={(e) => toggle(c.id, e.target.checked)} /> {c.name}
-            {c.status !== "active" && <span className="warn-text"> (다시 연결 필요)</span>}
+            {/* A disconnected channel can only be unticked (2026-12-03: it was locked in, and approval failed) */}
+            <input
+              type="checkbox"
+              checked={selected.includes(c.id)}
+              disabled={disabled || (c.status !== "active" && !selected.includes(c.id))}
+              onChange={(e) => toggle(c.id, e.target.checked)}
+            />{" "}
+            {c.name}
+            {c.status !== "active" && <span className="warn-text"> (연결 해제됨 — 체크를 풀거나 다시 연결)</span>}
           </label>
         ))
       )}

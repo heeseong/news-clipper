@@ -427,3 +427,25 @@ def test_description_is_the_newsroom_script(reviewed, client):
     desc = detail(client, ids[1])["metadata"]["description"]
     assert desc.startswith("[목포MBC 뉴스]\n◀ 앵 커 ▶\n새 다리가 오늘 개통했습니다.\n홍길동 기자입니다.\n◀ END ▶\n◀ 리포트 ▶")
     assert desc.endswith("엠비씨 뉴스 홍길동입니다.\n◀ END ▶")
+
+
+def test_disconnecting_a_channel_takes_it_out_of_defaults_and_unsent_clips(reviewed, client, channel):
+    """2026-12-03: clips made while a channel was a program default kept it after it was disconnected,
+    and approving them failed with 연결되지 않은 채널입니다."""
+    from app.models import ProgramProfile
+
+    _, _, ids = reviewed
+    ch = channel["id"]
+    with session_scope() as s:
+        for p in s.scalars(select(ProgramProfile)):
+            p.default_channels = [ch]
+    for cid in (ids[1], ids[3]):
+        assert client.patch(f"/api/clips/{cid}", json={"channel_ids": [ch]}, headers=A).status_code == 200
+    assert client.post(f"/api/clips/{ids[1]}/approve", headers=A).json()["status"] == "PUBLISHED"  # sent
+    assert client.delete(f"/api/channels/{ch}", headers=A).json()["status"] == "disconnected"
+    with session_scope() as s:
+        assert all(ch not in (p.default_channels or []) for p in s.scalars(select(ProgramProfile)))
+    assert detail(client, ids[1])["metadata"]["channel_ids"] == [ch]  # uploaded: kept as history
+    assert detail(client, ids[3])["metadata"]["channel_ids"] == []  # not sent yet: taken out
+    r = client.post(f"/api/clips/{ids[3]}/approve", headers=A)
+    assert r.status_code == 200 and r.json()["status"] == "RENDERED"  # renders, nothing to upload

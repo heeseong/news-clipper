@@ -176,7 +176,27 @@ def disconnect(session: Session, ch: Channel) -> None:
             pass
     ch.refresh_token = ch.access_token = ch.access_token_expires_at = None
     ch.status = ChannelStatus.DISCONNECTED
+    _forget_in_settings(session, ch.id)
     session.flush()
+
+
+def _forget_in_settings(session: Session, channel_id: int) -> None:
+    """Take a disconnected channel out of the programs' default channels and out of the clips that
+    have not gone to a platform yet (2026-12-03: clips made while it was a default still listed it,
+    and approving them failed with "연결되지 않은 채널입니다"). Uploaded clips keep it as history."""
+    from app.models import Clip, ClipMetadata, ClipStatus, ProgramProfile
+
+    for program in session.scalars(select(ProgramProfile)):
+        if channel_id in (program.default_channels or []):
+            program.default_channels = [i for i in program.default_channels if i != channel_id]
+    not_sent = (ClipStatus.DRAFT, ClipStatus.NOT_FOUND, ClipStatus.APPROVED, ClipStatus.RENDERING,
+                ClipStatus.RENDERED, ClipStatus.UPLOAD_FAILED, ClipStatus.REJECTED)
+    rows = session.scalars(
+        select(ClipMetadata).join(Clip, Clip.id == ClipMetadata.clip_id).where(Clip.status.in_(not_sent))
+    )
+    for meta in rows:
+        if channel_id in (meta.channel_ids or []):
+            meta.channel_ids = [i for i in meta.channel_ids if i != channel_id]
 
 
 def active_channels(session: Session, ids: list[int]) -> list[Channel]:
