@@ -58,6 +58,15 @@ DURATION_TOLERANCE = 0.20  # DURATION_MISMATCH: aligned length off by more than 
 UNREAD_HEARD = 0.3  # below: the sentence was not read (11-30 14번 last sentence: 0 of 52)
 READ_HEARD = 0.5  # every kept sentence (11-30 14번 sentence 2, read without a phrase: 63 of 78)
 FIRST_READ_HEARD = 0.7  # the first sentence, which sets the clip start (34 of 35)
+# Heard check (2026-12-03): 11-23 뉴스데스크 13번 was placed on the closing bumper's music with a good
+# score (median −2.2) and passed. Music comes out flat, so the text scores well there but is not
+# heard: the median share of a sentence's syllables the model hears where it was placed must reach
+# HEARD_MIN (correct alignments: 0.8–1.0; text on music or silence: about 0).
+HEARD_MIN = 0.3
+# No speech for this long (no syllable in the greedy decode) is music, silence or ambience, which a
+# clip never needs (user, 2026-12-03): a window may be ended before it (NONSPEECH_*).
+NONSPEECH_SECONDS = 8.0
+NONSPEECH_AFTER = 0.5  # only stretches starting after start + this share of the planned length
 # Shorter windows tried after the cut retries: end = start + planned × slack + margin (2026-12-01)
 SHORT_WINDOWS = ((WINDOW_SLACK, 30.0), (WINDOW_SLACK, 15.0), (WINDOW_SLACK, 5.0), (1.2, 5.0))
 PARTIAL_TAIL = 2.0  # seconds of recording left after the last read sentence (else the recording ended)
@@ -141,6 +150,30 @@ def plausible(sentences: list[TimedSentence], planned: float | None) -> bool:
     return not low_confidence([s.score for s in sentences]) and not duration_off(
         sentences[-1].offset - sentences[0].onset, planned
     )
+
+
+def heard(lp: LogProbs, sentences: list[TimedSentence], tokens: dict[int, str]) -> bool:
+    """The text was placed where the model hears speech (see HEARD_MIN)."""
+    shares = [heard_share(lp, s, tokens[s.index]) for s in sentences]
+    return float(np.median(shares)) >= HEARD_MIN if shares else False
+
+
+def nonspeech_start(lp: LogProbs, t0: float) -> float | None:
+    """Start of the first stretch of at least NONSPEECH_SECONDS without a heard syllable after t0."""
+    f0 = lp.frame(t0)
+    ids = lp.lpz[f0:].argmax(axis=1)
+    speech = ids != lp.blank
+    if lp.vocab:
+        bar = [k for k, v in enumerate(lp.vocab) if v == "|"]
+        if bar:
+            speech &= ids != bar[0]
+    need = int(NONSPEECH_SECONDS / lp.frame_sec)
+    run = 0
+    for k, sp in enumerate(speech):
+        run = 0 if sp else run + 1
+        if run >= need:
+            return lp.offset + (f0 + k - need + 1) * lp.frame_sec
+    return None
 
 
 def syllables(tokens: str) -> int:
@@ -272,6 +305,11 @@ def align_rundown(
         def timed(raw: list[tuple[float, float, float]], spoken=spoken) -> list[TimedSentence]:
             return [TimedSentence(i, s, on, off, sc) for (i, s, _), (on, off, sc) in zip(spoken, raw, strict=True)]
 
+        tokens = {i: tok for i, _, tok in spoken}
+
+        def ok(cand: list[TimedSentence], planned=it.planned_seconds, tokens=tokens) -> bool:
+            return plausible(cand, planned) and heard(lp, cand, tokens)
+
         try:
             wt = ([guard[0]] if guard else []) + texts
             raw = align_texts(lp, w0, w1, wt, full_search=first)
@@ -282,7 +320,7 @@ def align_rundown(
 
         retried = None
         window = (w0, w1, guard)  # where `sents` came from
-        if not plausible(sents, it.planned_seconds):
+        if not ok(sents):
             last = -1e9
             for c in cut_arr[(cut_arr > w0) & (cut_arr < w1 - dur)]:
                 if c - last < RETRY_MIN_GAP:
@@ -296,7 +334,7 @@ def align_rundown(
                     )
                 except TooLittleAudio:
                     break
-                if plausible(cand, it.planned_seconds):
+                if ok(cand):
                     sents, retried = cand, float(c)
                     window = (c - RETRY_BEFORE_CUT, c + dur * WINDOW_SLACK + WINDOW_MARGIN, None)
                     break
@@ -305,10 +343,15 @@ def align_rundown(
         # ends in music (11-30 뉴스데스크: the bumper after the last brief; window end ≤ 1125 s → item 13
         # at 1064–1091 s, end in the music → 1122–1129 s). Only for items still implausible.
         attempts = [(sents, window)]
-        if not plausible(sents, it.planned_seconds):
-            for slack, margin in SHORT_WINDOWS:
-                w1s = w0 + dur * slack + margin
-                if w1s >= w1 or w1s <= w0:
+        ends: list[float] = []
+        if not ok(sents):
+            # The window ended before music or other stretch without speech (2026-12-03), then shorter ones
+            quiet = nonspeech_start(lp, w0 + dur * NONSPEECH_AFTER)
+            if quiet is not None:
+                ends.append(quiet + 1.0)
+            ends += [w0 + dur * slack + margin for slack, margin in SHORT_WINDOWS]
+            for w1s in ends:
+                if w1s >= w1 or w1s <= w0 + dur * NONSPEECH_AFTER:
                     continue
                 try:
                     raw = align_texts(lp, w0, w1s, wt, full_search=first)
@@ -316,12 +359,12 @@ def align_rundown(
                     continue
                 cand = timed(raw[1:] if guard else raw)
                 attempts.append((cand, (w0, w1s, guard)))
-                if plausible(cand, it.planned_seconds):
+                if ok(cand):
                     sents, window = cand, (w0, w1s, guard)
                     break
 
         unread: list[int] = []
-        if not plausible(sents, it.planned_seconds):
+        if not ok(sents):
             for cand, win in attempts:  # longest window first
                 part = partial_read(lp, cand, spoken, win, it.planned_seconds, first)
                 if part is not None:
@@ -336,7 +379,7 @@ def align_rundown(
         if unread:
             flags.append(Flag.SCRIPT_PARTIAL)  # partial_read checked the scores and the length
         else:
-            if median < LOW_SCORE or share > LOW_SHARE:
+            if median < LOW_SCORE or share > LOW_SHARE or not heard(lp, sents, tokens):
                 flags.append(Flag.LOW_CONFIDENCE)
             if duration_off(sents[-1].offset - sents[0].onset, it.planned_seconds):
                 flags.append(Flag.DURATION_MISMATCH)

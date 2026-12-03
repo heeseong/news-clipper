@@ -345,3 +345,23 @@ With job 4's scene cuts and silences (`plan_clips` on the log-probs from 1050 s)
 anchor cut), 14 = 1090.39–1113.90 s. 14's last read sentence was stretched to 1116.6 s over the silence
 (speech ends 1111.4 s, cut to the closing bumper at 1113.91 s): for SCRIPT_PARTIAL items a cut inside
 the last sentence with nothing said after it now ends the clip (`end_snap = tail_cut`).
+
+## 2026-11-23 뉴스데스크 (production server, job 9): a brief placed on the bumper music passed
+
+Recording 23:18. Items 1–12 aligned. Item 13's first window reached into the closing bumper
+(1337.6–1395.6 s: "잠시 후 계속됩니다", music, no scene cut) and failed; a cut retry then put it on the
+music at 1341–1373 s with median −2.2, which passed the score and length checks: an automatic range
+on the bumper. 14 followed at 1381–1394 s (DURATION_MISMATCH). From the cuts and silences, 13 most
+likely aired 1267–1302 s and 14 1306–1334 s (silences of 3.7 s and 3.2 s after them; to confirm).
+Music comes out flat, so text placed on it scores well but is not heard. User (2026-12-03):
+music-only stretches are never needed in a clip.
+- Fix (`aligner`): an alignment must also be heard (median share of syllables heard where each
+  sentence was placed ≥ HEARD_MIN 0.3; correct alignments 0.8–1.0, music ≈ 0), else it is rejected;
+  after the cut retries, a window ending before the first stretch of ≥ 8 s with no heard syllable
+  (starting after half the planned length) is tried, then the shorter windows.
+- On job 4's log-probs (11-30) the results stay the same (13 aligned, 14 SCRIPT_PARTIAL, 15 rejected).
+  Job 9 on its own log-probs (from 1215 s), cuts and silences (`plan_clips`, item 12 onwards):
+  12 = 1228.1–1266.1 s, **13 = 1266.2–1304.7 s** (anchor cut → 14's anchor cut; aligned 1267.1–1302.1,
+  median −3.00), **14 = 1304.7–1334.6 s** (aligned 1305.8–1334.2, median −3.92), 15 (did not air)
+  rejected: placed on the music with median −2.11 but not heard. Matches the estimate from cuts and
+  silences (13 ≈ 1267–1302, 14 ≈ 1306–1334); the aired times are still to be confirmed by the user.
