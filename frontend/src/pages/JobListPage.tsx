@@ -59,7 +59,9 @@ export function JobListPage() {
                 </td>
                 <td>{job.broadcast_date ?? "—"}</td>
                 <td>
-                  <JobStatusBadge status={job.status} />
+                  <Link to={`/jobs/${job.id}`} className="badge-link" title="작업 상세 보기">
+                    <JobStatusBadge status={job.status} />
+                  </Link>
                 </td>
                 <td>
                   {job.current_step
