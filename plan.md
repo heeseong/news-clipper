@@ -495,7 +495,7 @@ news-clipper/
 
 ---
 
-## M9. 운영 준비 — 진행 중. 9.1~9.4 완료(2026-11-21, `main` 병합: PR #21), 파일럿(9.5)과 운영 서버 배포(9.6)가 남음
+## M9. 운영 준비 — 진행 중. 9.1~9.4 완료(2026-11-21, PR #21). 운영 서버에서 HD 녹화본 처리·채널 업로드까지 확인(2026-12-03, PR #24~#36). 파일럿(9.5) 5편과 백업·보존 정리가 남음
 > **상태 (2026-11-21)**: 로그인은 지금처럼 이름만 쓰기로 했다(사용자 결정). 관리 화면(`/admin`: 프로그램 프로필, 저장 공간·보존 정리, 운영 지표), 보존 정리 작업(기본 꺼짐), 배포 문서(`docs/deploy.md`)와 백업 스크립트(`ops/backup.sh`, 로컬 PostgreSQL로 백업 → 새 DB 복원까지 확인)를 만들었다. 운영 서버 정보·보존 기간 확정·파일럿 녹화본을 받으면 나머지를 한다.
 
 | # | Task | 상태 |
@@ -505,7 +505,7 @@ news-clipper/
 | 9.3 | 메트릭 대시보드 | 완료 (`app/maintenance/metrics.py`, `GET /api/admin/metrics`, 관리 > 운영 지표: 처리 시간, 자동 검출률, 경계·제목 수정률, LLM 토큰, 업로드 성공률) |
 | 9.4 | 배포 문서, Postgres 백업, HTTPS 리버스 프록시 | 완료(일반안): `docs/deploy.md`(서버 준비, 설치, HTTPS 예시(nginx·Caddy, `WEB_BIND`), 업데이트·되돌리기, 보존, 백업·복원, 점검표), `ops/backup.sh`. 실제 서버에 맞춘 적용은 서버 정보를 받은 뒤 |
 | 9.5 | 실제 방송 5편 이상 파일럿 → 골든셋 확대 → 파라미터 튜닝 | 남음 (녹화본 필요, 아래 "M9 남은 작업 가이드") |
-| 9.6 | 운영 서버 배포·확인 (DoD에 포함, 2026-11-21 표에 추가) | 진행 중: Mac Pro(2013)에 설치·기동 확인(2026-11-30, 아래 "운영 서버 설치 현황"). 첫 녹화본 처리, 채널 연결, 백업·보존 설정이 남음 |
+| 9.6 | 운영 서버 배포·확인 (DoD에 포함, 2026-11-21 표에 추가) | 진행 중: Mac Pro(2013)에 설치(2026-11-30). HD 녹화본 처리(검수까지 8:38/18:50 방송), 정렬 수정(11-30·11-23 뉴스데스크 전 기사 자동), YouTube 채널 연결·업로드(비공개)·리포트 렌더 시간 확인(2026-12-03). 단신 렌더 시간, 백업 cron, 보존 정리 켜기가 남음 |
 
 **DoD (제안)**: 운영 서버에 HTTPS로 배포되고, 백업·정리 작업이 돌고, 실제 방송 5편 이상을 파일럿으로 처리해 정렬·검수 지표를 기록한다.
 
@@ -517,7 +517,39 @@ news-clipper/
 - **백업**: DB(`pg_dump` custom 형식), 썸네일 템플릿(`storage/branding`), `.env`(키). 녹화본·렌더는 넣지 않는다. 기본 14일 보관
 - **HTTPS**: 웹 컨테이너는 HTTP만. 사내 리버스 프록시나 같은 서버의 nginx·Caddy로 앞에서 받는다. 같은 서버면 `WEB_BIND=127.0.0.1`
 
-### 운영 서버 설치 현황과 서버 테스트 진행 방법 (2026-11-30 — 새 세션은 여기부터 읽는다)
+### 운영 서버 설치 현황과 서버 테스트 진행 방법 (새 세션은 여기부터 읽는다)
+
+#### 현재 상태 요약 (2026-12-03, 마지막 병합 PR #36)
+
+**서버 `.env`에서 확인한 값**: `NEWSROOM_PROVIDER=marsl`(+`MARSL_API_KEY`), `PUBLISHER=youtube`(+`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`TOKEN_ENCRYPTION_KEY`), `LLM_PROVIDER=off`, `ALIGN_PROCESSES=3`, `ALIGN_THREADS=8`(측정으로 정함), `ENABLE_DEV_ENDPOINTS=false`, `RETENTION_ENABLED=false`, `WEB_BIND=0.0.0.0`, `WEB_PORT=8080`. 서버 주소 `http://192.168.41.251:8080`. 정렬 워커는 `--pool=solo`(compose), 이미지 `PYTHONPATH=/app`
+
+**서버 데이터**: 프로그램 1 = 뉴스투데이(07:10, 전날 방송분 제외 = 뉴스데스크), 2 = 뉴스데스크(19:30). 채널 "En Sxoddl"(id 1, active — 사용자 개인 채널인지 테스트 브랜드 채널인지 확인 전), "일상생활"(연결 해제). 프로그램 기본 채널은 비어 있을 수 있음. 작업은 시험용으로 여러 번 올렸다 지웠다 함(작업 삭제 기능 있음)
+
+**서버에서 확인된 것**
+| 항목 | 결과 |
+|---|---|
+| 11-30 뉴스데스크(18:50, 1080i MXF) | 1~14번 자동(14번은 앵커가 원고 일부를 안 읽어 SCRIPT_PARTIAL), 15~22번 방송 안 됨 → 거부 |
+| 11-23 뉴스데스크(23:18) | 1~14번 자동, 15번 이후 방송 안 됨 → 거부(PR #35 뒤, 사용자 확인) |
+| 처리 시간(18:50 HD) | 업로드 → 검수 가능 **8:38**(프록시 7:26 ∥ 음성 모델, 정렬 0:21, 썸네일 0:49). 처음 16:03 |
+| 렌더 | 리포트 157.8초 → 87.6초(영상 길이 0.55배, 목표 1분 조금 넘음). **단신은 아직 안 잼** |
+| YouTube | 기기 코드 연결, 업로드(비공개) 확인. 예약 공개·썸네일 반영은 운영 채널로 다시 볼 것 |
+| 썸네일 | 단신 첫 자막 판별(흰 판) HD에서 맞음, 리포트 제목 두 줄. 리포트/단신은 큐시트 형식만으로 판단 |
+
+**다음에 할 일 (우선순위)**
+1. 단신 렌더 시간: 30초 안팎 단신 하나 승인 → `reviewed_at`/`rendered_at` 차이, `worker-media` 로그의 `clips.render … succeeded in`. 리포트가 목표를 넘으니 렌더 속도 개선(예: `RENDER_PRESET`, loudnorm 2-pass 비용) 필요 여부 판단
+2. 파일럿(9.5): **뉴스투데이는 실제 녹화본으로 처리해 본 적이 없다**. 같은 날 뉴스데스크 + 다음 날 뉴스투데이 짝(예: 11-26 ND + 11-27 NT, MARS-L에 큐시트 있음)으로 전날 방송분 제외 확인. 5편 이상, 정렬 결과는 사용자가 검수 화면에서 확인(아래 "파일럿 정답")
+3. 백업 cron(`ops/backup.sh`, `docs/deploy.md` 6장)과 복원 한 번, 관리 > 저장 공간의 "지울 목록" 확인 뒤 `RETENTION_ENABLED=true`
+4. 운영 채널 결정·연결, 프로그램 기본 채널 지정, YouTube API 감사·할당량(spec 16-7), Anthropic 키(LLM, 선택), 리포트 썸네일 템플릿 PNG
+
+**새 세션에서 지킬 것 (이번에 배운 것)**
+- 서버 결과를 받을 때 **API 응답 모양**: `/api/jobs`는 `{"items": [...]}`, `/api/channels`는 `{"channels": [...]}`, `/api/jobs/<id>/clips`는 목록. 안내하는 `python3 -c` 한 줄 명령은 이 모양에 맞춘다
+- 클립 번호(편집기 주소 끝, 예 155)와 기사 번호(1, 2…)를 헷갈리지 않게 안내한다
+- 정렬 문제는 **서버의 실제 log-prob로 재현한 뒤** 고친다. 11-30 때 시뮬레이션(끝 구간을 무음 값으로 바꿈)만 믿고 고쳤다가 틀렸다(실제는 음악). 받는 방법은 아래 명령 목록, 큰 파일은 사용자가 첨부하면 `/mnt/user-data/uploads/…`에 들어온다
+- 서버에 새 코드가 반영됐는지 먼저 확인한다(작업 #4 때 반영 전 코드로 처리된 결과를 보고 헛짚을 뻔함): `docker compose exec -T worker-align python -c "…hasattr(…)"`
+- 세션에서 실제 모델이 필요하면 `uv pip install torch --index-url https://download.pytorch.org/whl/cpu && uv pip install -e ".[model]"`, `HF_HUB_DISABLE_XET=1`(모델 1.2GB, 세션이 바뀌면 다시)
+- 정렬 판정에 손대면 받아 둔 실제 데이터로 회귀를 본다: 11-30 작업 #4(log-prob 1050초~, 13·14·15번), 11-23 작업 #9(1215초~, 13·14·15번). 세션 scratchpad에 있던 파일은 새 세션에서 사라지므로 필요하면 다시 받는다
+
+#### 기록 (날짜순)
 
 **서버** (사용자가 설치·운영, 이 세션에서는 접속할 수 없다)
 - Mac Pro (Late 2013): Intel Xeon E5 12코어 2.7GHz(Ivy Bridge, **AVX2 없음**), 메모리 64GB, GPU 안 씀
@@ -531,7 +563,7 @@ news-clipper/
 - 2026-12-01: 서버 `.env` 정리 — `NEWSROOM_PROVIDER=fake`였음 → `marsl`, `MARSL_API_KEY`가 주석(`# `) 상태였음 → 해제, `TOKEN_ENCRYPTION_KEY`에 Google 시크릿을 잘못 넣었음 → 새 Fernet 키 생성, 시크릿은 `GOOGLE_CLIENT_SECRET`로. `ALIGN_THREADS=10` 적용 확인. `LLM_PROVIDER=off`, `PUBLISHER=youtube`
 - 2026-12-01: `.env`를 고치고 `up -d` 하자 `/api`가 nginx 502 — api 컨테이너만 다시 만들어져 주소가 바뀌었는데 web(nginx)이 시작할 때 찾은 옛 주소를 계속 씀. `frontend/nginx.conf`에 Docker DNS `resolver` + 변수 `proxy_pass`로 고침(로컬 Docker로 재현·확인). 고치기 전 서버에서는 `sudo docker compose restart web`으로 푼다
 - 확인 완료: 모든 서비스 기동, `curl localhost:8080/readyz` → database·redis `ok`, `worker-align`에서 `torch 2.15.0+cpu`, CPU capability `DEFAULT`(AVX2 경로 없음 — 정렬이 최신 CPU보다 느린 이유, 동작은 함)
-- 권장한 설정: `.env`에 `ALIGN_THREADS=10` 추가 후 `sudo docker compose up -d`. **적용했는지는 확인 전.** 서버 `.env`의 나머지 값(`NEWSROOM_PROVIDER=marsl`인지, `PUBLISHER`, `LLM_PROVIDER` 등)도 사용자에게 확인할 것
+- (2026-11-30에 권장한 `ALIGN_THREADS=10`은 2026-12-02 측정 뒤 `ALIGN_PROCESSES=3`·`ALIGN_THREADS=8`로 바뀜)
 
 **첫 HD 녹화본 (2026-12-01, 작업 #1 = 11-30 뉴스데스크, 18:50 1080i MXF)**: 업로드 → 검수 가능 17분 16초(프록시 4:13, 정렬 10:36 — 모델 다운로드 포함, 썸네일 2:27). 1~12번 자동 구간. 13·14번은 방송됐는데 놓침(15~22번은 실제로 방송 안 됨, 사용자 확인) — 원인은 녹화본 끝의 짧은 마지막 정렬 조각(정규화로 확률이 흐려짐), `acoustic.chunk_spans`로 고침(캐시 자동 재계산). 14번은 앵커가 원고와 다르게 읽어(문장 생략) 수동 지정이 맞음. 원고 파서 문제 2건(◀리포트▶ 없는 리포트, `통c.g]`류 CG 표시)을 고침. 자세한 것은 `eval/poc/RESULTS.md` 11-30 절. 프로그램 등록 완료(1 = 뉴스투데이 07:10, 2 = 뉴스데스크 19:30). 뉴스투데이 11-30 큐시트는 07:20 시작이었다(가까운 시각으로 매칭되므로 문제없음)
 
@@ -548,12 +580,7 @@ news-clipper/
 - 11-23 뉴스데스크(작업 #9, 2026-12-03): 13번이 클로징 브리지 음악 위에 점수 좋게(-2.2) 놓여 판정을 통과 → 자동 구간이 브리지 화면. 판정에 "들렸는지"(HEARD_MIN) 추가, 판정 실패 시 긴 비발화 구간(8초+) 앞에서 창을 끝내는 재시도 추가. 사용자: 음악만 있는 구간은 클립에 쓸 일이 없다. PR #35 배포 뒤 같은 녹화본을 다시 올려 13·14번이 정상 분리되는 것을 서버에서 확인(2026-12-03)
 - 작업 삭제(2026-12-01, 사용자 요청): 작업 화면 "작업 삭제" → 확인 창 → `DELETE /api/jobs/{id}`(`maintenance/delete_job.py`). DB(큐시트·클립·메타·썸네일·업로드 작업은 CASCADE)와 `jobs/{id}` 폴더를 지우고 감사 로그(entity `job`, action `delete`)를 남긴다. 처리 중(작업·단계·렌더)이거나 채널에 올렸거나 올리는 중인 클립이 있으면 409(게시 현황에서 업로드 취소 뒤 삭제)
 
-**아직 안 한 것 (다음 세션에서 이어서)**
-1. 관리 > 프로그램: `뉴스데스크`, `뉴스투데이` 추가(뉴스투데이의 전날 방송분 제외 = `뉴스데스크`), 방송 시각
-2. HD 녹화본 첫 처리 → 단계별 시간, 정렬 결과, 렌더 시간. 첫 작업은 정렬 모델 1.2GB를 받느라 느리다(두 번째부터 시간을 본다)
-3. 그 뒤 파일럿(9.5) 5편 이상, 채널 연결·실제 업로드(9.6), 백업 cron, 보존 정리 켜기
-
-**예상 처리 시간 (추정, 실측으로 바꿀 것)**: 30분 HD 방송 기준 검수 화면까지 12~25분(명세 목표 10분), 2분 클립 렌더 1~2분(목표 1분). 근거: 이 세션(최신 Xeon 4코어, AVX-512)에서 20분 320×240 축소본이 정렬 218초·프록시 67초·썸네일 30초, 116초 클립 렌더 14초. 느리면 조정할 것: `ALIGN_THREADS`(10~12), `MEDIA_CONCURRENCY`(2), `RENDER_PRESET=veryfast`(렌더 1.5~2배)
+("다음에 할 일"은 위 "현재 상태 요약"에 있다. 처리 시간은 실측으로 대체 — 2026-11-30의 추정 12~25분은 지금 8:38/18:50 방송)
 
 **세션과 서버 사이 진행 방법**
 - 이 세션은 서버에 접속할 수 없다. 사용자가 서버에서 명령을 실행하고 결과(화면 사진이나 텍스트 파일)를 보낸다. 명령은 항상 `cd /opt/news-clipper` 뒤에, `sudo`를 붙여 안내한다
@@ -566,12 +593,18 @@ news-clipper/
   - 모델이 들은 내용(구간별 음량·탐욕 디코딩 글자, 2026-12-01): `sudo docker compose exec -T worker-align python - <id> <시작초> [끝초] [간격] < eval/tools/hear.py`
   - 음성 모델 속도 측정(2026-12-01): `sudo docker compose exec -T worker-align python -m app.align.bench <id> --start 300 --seconds 60` — 스레드 수·여러 프로세스·int8·ONNX(`pip install onnxruntime onnx onnxscript`를 컨테이너에 임시로) 조합별 시간과, 지금 방식과 결과가 같은지(argmax 일치율)
   - 정렬 확률 일부(세션에서 정렬 재현용, 수십 MB): worker-align에서 `logprobs.npz`를 잘라 `/tmp`에 저장 → `sudo docker compose cp worker-align:/tmp/… .`
+  - 썸네일 단계 측정(2026-12-02): `sudo docker compose exec -T worker-media python -m app.thumbnails.bench <id> <클립 또는 기사 번호…>` — 이전 방식과 지금 방식의 시간·ffmpeg 실행 수·같은 썸네일인지
+  - 정렬 확률 일부를 받는 명령(예: 작업 9, 1215초부터): `sudo docker compose exec -T worker-align python -c "import numpy as np; z=np.load('/data/storage/jobs/9/analysis/logprobs.npz'); fs=float(z['frame_sec']); f0=int(1215/fs); np.savez_compressed('/tmp/lp9_tail.npz', lpz=z['lpz'][f0:], frame_sec=fs, offset_sec=f0*fs, vocab=z['vocab'], pad_id=z['pad_id'], method=z['method'])"` → `sudo docker compose cp worker-align:/tmp/lp9_tail.npz .` → 함께 `scenes.json`·`silences.json`. 세션에서는 `plan_clips(lp, items, cuts, silences, fps)`로 서버와 같은 결과를 낸다(큐시트는 MARS-L에서)
+  - 렌더 시간: `curl -s localhost:8080/api/clips/<클립> | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['reviewed_at'], d['rendered_at'])"`, `sudo docker compose logs --since 2h worker-media | grep clips.render`
+  - 클립 채널을 명령으로 바꾸기: `curl -s -X PATCH -H "Content-Type: application/json" -H "X-Reviewer: admin" -d '{"channel_ids": [1]}' localhost:8080/api/clips/<클립>`
+  - 썸네일 다시 만들기(화면 버튼 없음): `curl -s -X POST -H "X-Reviewer: admin" localhost:8080/api/clips/<클립>/thumbnails/regenerate`
+  - 서버 반영: `cd /opt/news-clipper && sudo git pull && sudo docker compose up -d --build` (마이그레이션은 migrate 서비스가 자동)
   - 화면 사진은 JSON을 읽기 어려우니 파일을 첨부로 받는다(사내 PC로 옮겨서)
 - 같은 날짜의 큐시트·원고는 세션에서 MARS-L API로 직접 받아 대조할 수 있다(키가 환경에 있다)
 - **파일럿 정답(9.5)**: 프레임은 서버에서만 볼 수 있어 세션에서 블라인드 정답을 만들 수 없다. 방법: (가) 사용자가 검수 화면에서 구간을 바로잡은 것을 정답으로 보고(관리 > 운영 지표의 경계 수정률, 클립의 `start_snap`/`end_snap`이 `manual`인 것) 고친 클립의 원래·고친 시각을 받아 원인을 찾는다, (나) 엄밀한 블라인드가 필요하면 사용자가 정렬 결과를 보기 전에 기사별 시작·끝 타임코드를 적어 둔다. 어느 쪽이었는지 결과에 기록한다
 - 정렬 상수를 바꾸면 골든셋 전체를 다시 돌려야 하는데 녹화본이 세션에 없다 → 서버에서 `eval/tools/score_alignment.py`를 돌리는 방법을 그때 정한다(서버 `/opt/news-clipper/eval`에 있고, `worker-align` 이미지에 모델이 있다)
 
-### M9 남은 작업 가이드 (새 세션용, 2026-11-21 작성)
+### M9 남은 작업 가이드 (2026-11-21 작성 — 지금 상태와 다음 할 일은 위 "현재 상태 요약")
 
 **먼저 읽을 것**: 이 절, `eval/README.md`(파일럿·채점 절차), `eval/poc/RESULTS.md`(골든셋 6편의 결과와 실패 사례), `docs/deploy.md`(배포), spec 9(성능: 30분 방송 정렬 ≤ 3분, 클립 1건 렌더 ≤ 1분), spec 11(품질 지표)
 
