@@ -98,8 +98,11 @@ def test_proxy_filter_scales_and_deinterlaces():
     base = dict(format_name="mxf", duration=10, start_time=0, fps=29.97, fps_rational="30000/1001",
                 video_codec="mpeg2video", audio=[])  # fmt: skip
     hd = ProbeResult(width=1920, height=1080, field_order="tt", **base)
-    assert proxy.proxy_video_filter(hd, 360).startswith("yadif=mode=send_frame")
-    assert "scale=-2:360" in proxy.proxy_video_filter(hd, 360)
+    # 1080 -> 360 hides the combing: no deinterlacing unless asked for
+    assert proxy.proxy_video_filter(hd, 360).startswith("scale=-2:360")
+    assert proxy.proxy_video_filter(hd, 360, always_deinterlace=True).startswith("yadif=mode=send_frame")
+    sd = ProbeResult(width=720, height=480, field_order="tt", **base)
+    assert proxy.proxy_video_filter(sd, 360).startswith("yadif=mode=send_frame")
     small = ProbeResult(width=320, height=240, field_order="progressive", **base)
     f = proxy.proxy_video_filter(small, 360)
     assert "yadif" not in f and "scale=-2:360" not in f

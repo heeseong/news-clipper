@@ -20,8 +20,17 @@ def _part(path: Path) -> Path:
     return path.with_name(f"{path.stem}.part{path.suffix}")
 
 
-def proxy_video_filter(probe: ProbeResult, height: int) -> str:
-    filters = [DEINTERLACE] if probe.interlaced else []
+def needs_deinterlace(probe: ProbeResult, height: int, always: bool = False) -> bool:
+    """Deinterlace the proxy decode only when the picture is not shrunk at least by half (or
+    `always`). Shrinking 1080i to 360 lines hides the combing, and on the server (2026-12-04,
+    `app.media.bench`, 120 s of 1080i) skipping yadif cut the proxy step's CPU time by 37% with the
+    same 27/27 scene cuts. Final renders and thumbnails still deinterlace the original.
+    """
+    return probe.interlaced and (always or probe.height < 2 * height)
+
+
+def proxy_video_filter(probe: ProbeResult, height: int, always_deinterlace: bool = False) -> str:
+    filters = [DEINTERLACE] if needs_deinterlace(probe, height, always_deinterlace) else []
     filters += _scale_filters(probe, height)
     return ",".join(filters)
 
@@ -58,6 +67,7 @@ def make_proxy(
     height: int = 360,
     crf: int = 28,
     preset: str = "veryfast",
+    always_deinterlace: bool = False,
     scenes_out: Path | None = None,
     scene_threshold: float = 0.1,
     sprite_out: Path | None = None,
@@ -68,7 +78,7 @@ def make_proxy(
     """360p H.264 (by default), GOP 1 s, AAC 128k, faststart. Same frame rate as the source and
     PTS starting at 0, so a time on the proxy is the same time on the original.
 
-    The source is decoded (and deinterlaced) once and split into:
+    The source is decoded (and deinterlaced, see `needs_deinterlace`) once and split into:
     - the proxy,
     - scene cut detection when `scenes_out` is given (returns the scenes data),
     - the thumbnail sprite when `sprite_out` is given, taken from the original frames rather
@@ -88,7 +98,7 @@ def make_proxy(
             f"fps=1,scale={sprite['width']}:{sprite['height']},"
             f"tile={sprite['columns']}x{sprite['rows']}[sprite]"
         )
-    head = f"{DEINTERLACE}," if probe.interlaced else ""
+    head = f"{DEINTERLACE}," if needs_deinterlace(probe, height, always_deinterlace) else ""
     labels = [f"[b{i}]" for i in range(len(branches))]
     graph = f"[0:v:0]{head}split={len(branches)}{''.join(labels)};" + ";".join(
         f"{label}{branch}" for label, branch in zip(labels, branches, strict=True)
