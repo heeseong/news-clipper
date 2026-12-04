@@ -136,7 +136,18 @@ export const CLIP_FLAG_LABEL: Record<string, string> = {
   SCRIPT_PARTIAL: "원고 일부 안 읽음",
   NO_SCRIPT: "원고 없음",
   OVERLAP: "구간 겹침",
+  NOT_AIRED: "방송 안 됨",
 };
+
+/** Cue sheet items judged not broadcast (end of the cue sheet, alignment failed; 2026-12-04):
+ *  hidden from the clip list and the editor's previous/next, no review needed. */
+export function isNotAired(c: { status: string; flags: string[] }): boolean {
+  return c.status === "NOT_FOUND" && c.flags.includes("NOT_AIRED");
+}
+
+export function clipStatusLabel(c: { status: string; flags: string[] }): string {
+  return isNotAired(c) ? "방송 안 됨" : (CLIP_STATUS_LABEL[c.status] ?? c.status);
+}
 
 export const SNAP_LABEL: Record<string, string> = {
   scene: "앵커 컷",

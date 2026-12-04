@@ -177,7 +177,46 @@ def test_recording_ends_before_the_last_item():
     clips = {c.order: c for c in result.clips}
     assert clips[3].status == ClipStatus.NOT_FOUND and clips[3].start is None
     assert clips[1].start is not None and clips[2].start is not None
-    assert any("찾지 못한 아이템: 3번" in w for w in result.warnings)
+    # After the last aligned item: counted as not broadcast (hidden from the review list)
+    assert "NOT_AIRED" in clips[3].flags
+    assert any("검수 목록에서 뺀 기사: 3번" in w for w in result.warnings)
+
+
+def _other_day(order: int, planned: float) -> AlignItem:
+    return AlignItem(order, ItemType.BRIEF, True, planned, None,
+                     report("박민수", "도서관 개관 시간이 늘어납니다.", "밤 열 시까지 문을 엽니다."))  # fmt: skip
+
+
+def _with_other_day_chars(lp: LogProbs) -> LogProbs:
+    vocab = lp.vocab + [ch for ch in "도서관개시늘어납밤열까지엽박민수" if ch not in lp.vocab]
+    pad = np.full((lp.lpz.shape[0], len(vocab) - len(lp.vocab)), -12.0, dtype=np.float32)
+    return LogProbs(np.hstack([lp.lpz, pad]), lp.frame_sec, 0.0, vocab, lp.blank)
+
+
+def test_rejected_items_at_the_end_of_the_cue_sheet_were_not_broadcast():
+    """12-01 뉴스투데이 21·22번: the last cue sheet items were cut on air; the aligner puts them
+    somewhere in what is left of the recording with a bad score."""
+    b = broadcast([(1, R1, True), (2, R3, True)], duration=None)
+    b = broadcast([(1, R1, True), (2, R3, True)], duration=b.lp.lpz.shape[0] * FRAME + 60.0)
+    lp = _with_other_day_chars(b.lp)
+    items = [*b.items, _other_day(3, 20.0), _other_day(4, 20.0)]
+    result = plan_clips(lp, items, b.cuts, b.silences, FPS)
+    clips = {c.order: c for c in result.clips}
+    assert clips[1].status == clips[2].status == ClipStatus.DRAFT and clips[2].start is not None
+    for order in (3, 4):
+        assert clips[order].status == ClipStatus.NOT_FOUND and clips[order].start is None
+        assert "NOT_AIRED" in clips[order].flags
+    assert any("뺀 기사: 3, 4번" in w for w in result.warnings)
+    assert not any("맞지 않을 수 있습니다" in w for w in result.warnings)
+
+
+def test_a_rejected_item_before_an_aligned_one_still_needs_a_manual_range():
+    b = broadcast([(1, R1, True), (3, R3, True)])
+    lp = _with_other_day_chars(b.lp)
+    items = [b.items[0], _other_day(2, 20.0), b.items[1]]
+    clips = {c.order: c for c in plan_clips(lp, items, b.cuts, b.silences, FPS).clips}
+    assert clips[3].status == ClipStatus.DRAFT and clips[3].start is not None
+    assert clips[2].start is None and "NOT_AIRED" not in clips[2].flags  # stays in the review list
 
 
 def test_wrong_scripts_are_rejected_and_flag_the_broadcast():

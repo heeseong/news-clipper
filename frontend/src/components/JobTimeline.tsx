@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useWaveform } from "../api/review";
 import type { Clip, RundownItem } from "../api/types";
-import { CLIP_FLAG_LABEL, CLIP_STATUS_LABEL, timecode } from "../labels";
+import { CLIP_FLAG_LABEL, clipStatusLabel, timecode } from "../labels";
 
 interface SpriteInfo {
   interval: number;
@@ -129,7 +129,7 @@ export function JobTimeline({
           const warn = clip && (clip.flags.length > 0 || clip.needs_manual_range);
           const cls = clip ? `tl-block clip status-${clip.status}` : "tl-block other";
           const label = clip
-            ? `${it.item_no}. ${it.title} — ${CLIP_STATUS_LABEL[clip.status] ?? clip.status}${clip.flags.length ? ` (${clip.flags.map((f) => CLIP_FLAG_LABEL[f] ?? f).join(", ")})` : ""}`
+            ? `${it.item_no}. ${it.title} — ${clipStatusLabel(clip)}${clip.flags.length ? ` (${clip.flags.map((f) => CLIP_FLAG_LABEL[f] ?? f).join(", ")})` : ""}`
             : `${it.item_no}. ${it.title}`;
           return (
             <div
