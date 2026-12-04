@@ -28,7 +28,7 @@ from app.align import service as aligning
 from app.align.logprobs import LogProbs
 from app.core.config import get_settings
 from app.core.db import session_scope
-from app.media import analysis, proxy
+from app.media import analysis, proxy, seekable
 from app.media.ffmpeg import FfmpegError, ProbeResult
 from app.metadata import service as metadata
 from app.metadata.factory import get_llm_provider
@@ -144,6 +144,16 @@ def analyze_step(ctx: StepContext) -> None:
             "silences": len(silences["silences"]),
         },
     )
+    # Thumbnails and renders seek in the original: an MXF without a seek index is rewrapped now
+    # (after the acoustic model started; the proxy step keeps reading the old file).
+    try:
+        seekable.make_seekable(ctx.job_id, timeout=s.ffmpeg_timeout_seconds)
+    except FfmpegError as e:
+        log.warning("rewrap failed", extra={"job_id": ctx.job_id, "error": str(e)})
+        with session_scope() as session:
+            job = session.get(Job, ctx.job_id)
+            if job is not None:
+                job.warnings = [*(job.warnings or []), f"원본 탐색 색인 문제를 고치지 못했습니다: {e}"]
     ctx.report(1.0)
 
 
