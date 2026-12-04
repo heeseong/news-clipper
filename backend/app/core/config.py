@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     proxy_height: int = 360  # review only; final renders and thumbnails use the original
     proxy_crf: int = 28
     proxy_preset: str = "veryfast"
-    proxy_deinterlace: bool = False  # True: deinterlace even when shrinking 1080i to 360 (slower)
+    proxy_deinterlace: bool = True  # False: skip yadif when shrinking 1080i to 360 (faster, blends transitions)
     scene_threshold: float = 0.1  # PoC: 0.3 missed 2 of 8 anchor-shot cuts
     silence_noise_db: float = -35.0
     silence_min_seconds: float = 0.25
