@@ -17,7 +17,7 @@ import {
 import { useChannels, usePublishClip } from "../api/publish";
 import type { AlignedSentence, Channel, Clip, ClipDetail, ClipMetadata, ClipPatch } from "../api/types";
 import { BoundaryStrip } from "../components/BoundaryStrip";
-import { CLIP_FLAG_LABEL, CLIP_STATUS_LABEL, SENTENCE_KIND_LABEL, SNAP_LABEL, formatDuration, timecode } from "../labels";
+import { CLIP_FLAG_LABEL, SENTENCE_KIND_LABEL, SNAP_LABEL, clipStatusLabel, formatDuration, isNotAired, timecode } from "../labels";
 import { useReviewer } from "../reviewer";
 import { TaskCard } from "./PublishPage";
 
@@ -69,7 +69,7 @@ export function ClipEditorPage() {
   if (!reviewer) return <p className="error-box">위쪽 막대에 검수자 이름을 먼저 입력해 주세요.</p>;
   if (clip.isError) return <p className="error-box">클립을 불러오지 못했습니다: {clip.error.message}</p>;
   if (!job.data || !clip.data) return <p className="muted">불러오는 중…</p>;
-  return <Editor key={clipId} jobId={jobId} fps={job.data.fps ?? 29.97} duration={job.data.duration ?? 0} clip={clip.data} clips={list.data ?? []} />;
+  return <Editor key={clipId} jobId={jobId} fps={job.data.fps ?? 29.97} duration={job.data.duration ?? 0} clip={clip.data} clips={(list.data ?? []).filter((c) => !isNotAired(c) || c.id === clipId)} />;
 }
 
 function Editor({ jobId, fps, duration, clip, clips }: { jobId: number; fps: number; duration: number; clip: ClipDetail; clips: Clip[] }) {
@@ -97,7 +97,7 @@ function Editor({ jobId, fps, duration, clip, clips }: { jobId: number; fps: num
   }, [clips, index, jobId, navigate]);
   const nextToReview = useCallback(() => {
     const rest = [...clips.slice(index + 1), ...clips.slice(0, index)];
-    const next = rest.find((c) => EDITABLE.includes(c.status));
+    const next = rest.find((c) => EDITABLE.includes(c.status) && !isNotAired(c));
     if (next) navigate(`/jobs/${jobId}/clips/${next.id}`);
   }, [clips, index, jobId, navigate]);
 
@@ -239,7 +239,7 @@ function Editor({ jobId, fps, duration, clip, clips }: { jobId: number; fps: num
         <h1>
           {clip.item_no}. {clip.title}
         </h1>
-        <span className={`tag status-${clip.status}`}>{CLIP_STATUS_LABEL[clip.status] ?? clip.status}</span>
+        <span className={`tag status-${clip.status}`}>{clipStatusLabel(clip)}</span>
         {/* Kept at the top right whatever the title's length (2026-12-03) */}
         <span className="editor-nav">
           <span className="muted">

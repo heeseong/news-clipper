@@ -5,7 +5,7 @@ import { isActive } from "../api/jobs";
 import { useJobRundown, useRefreshRundown } from "../api/newsroom";
 import { useClipList } from "../api/review";
 import type { JobDetail, RundownChange, RundownItem } from "../api/types";
-import { CLIP_FLAG_LABEL, CLIP_STATUS_LABEL, ITEM_TYPE_LABEL, SENTENCE_KIND_LABEL, formatDateTime, formatMinSec, timecode } from "../labels";
+import { CLIP_FLAG_LABEL, clipStatusLabel, ITEM_TYPE_LABEL, SENTENCE_KIND_LABEL, formatDateTime, formatMinSec, timecode } from "../labels";
 import { RundownPreview } from "./RundownPreview";
 
 /** The job's cue sheet: waiting state with a manual re-check, or the parsed items. */
@@ -177,7 +177,7 @@ function ItemTable({ items, fps, jobId }: { items: RundownItem[]; fps: number | 
               <td className="small">
                 {clipOf.get(it.id) ? (
                   <Link to={`/jobs/${jobId}/clips/${clipOf.get(it.id)!.id}`}>
-                    {CLIP_STATUS_LABEL[clipOf.get(it.id)!.status] ?? clipOf.get(it.id)!.status}
+                    {clipStatusLabel(clipOf.get(it.id)!)}
                   </Link>
                 ) : (
                   "—"

@@ -17,7 +17,6 @@ import { RundownPanel } from "../components/RundownPanel";
 import { JobStatusBadge, StepStatusBadge } from "../components/StatusBadge";
 import {
   CLIP_FLAG_LABEL,
-  CLIP_STATUS_LABEL,
   SNAP_LABEL,
   STAGE_LABEL,
   STEP_LABEL,
@@ -25,6 +24,8 @@ import {
   formatDateTime,
   formatDuration,
   formatSeconds,
+  clipStatusLabel,
+  isNotAired,
   timecode,
 } from "../labels";
 
@@ -246,6 +247,9 @@ function MediaPanel({ job }: { job: JobDetail }) {
       : null;
   const clips = useJobClips(job.id, clipsVersion);
   const [openClip, setOpenClip] = useState<number | null>(null);
+  const [showNotAired, setShowNotAired] = useState(false);
+  const notAired = (clips.data ?? []).filter(isNotAired);
+  const shownClips = (clips.data ?? []).filter((c) => showNotAired || !isNotAired(c));
   const newsroomStep = job.steps.find((s) => s.step === "newsroom");
   const rundown = useJobRundown(
     job.id,
@@ -309,7 +313,7 @@ function MediaPanel({ job }: { job: JobDetail }) {
               className={tab === "clips" ? "active" : ""}
               onClick={() => setTab("clips")}
             >
-              클립 {clips.data ? `(${clips.data.length})` : ""}
+              클립 {clips.data ? `(${shownClips.length})` : ""}
             </button>
             <button
               className={tab === "cuts" ? "active" : ""}
@@ -335,9 +339,9 @@ function MediaPanel({ job }: { job: JobDetail }) {
               <p className="muted small">업로드 대상 기사가 없습니다</p>
             ) : (
               <>
-                <BulkBar clips={clips.data} />
+                <BulkBar clips={shownClips} />
                 <ol className="signal-list clip-list">
-                  {clips.data.map((c) => (
+                  {shownClips.map((c) => (
                     <li key={c.id}>
                       <div className="clip-head">
                         {c.thumbnail_url && (
@@ -354,7 +358,7 @@ function MediaPanel({ job }: { job: JobDetail }) {
                             </Link>
                           </strong>{" "}
                           <span className={`tag status-${c.status}`}>
-                            {CLIP_STATUS_LABEL[c.status] ?? c.status}
+                            {clipStatusLabel(c)}
                           </span>
                           {c.youtube_title && c.youtube_title !== c.title && (
                             <div className="small">{c.youtube_title}</div>
@@ -436,6 +440,13 @@ function MediaPanel({ job }: { job: JobDetail }) {
                     </li>
                   ))}
                 </ol>
+                {notAired.length > 0 && (
+                  <button className="link small" onClick={() => setShowNotAired(!showNotAired)}>
+                    {showNotAired
+                      ? "방송 안 된 기사 숨기기"
+                      : `방송 안 된 것으로 보고 뺀 기사 ${notAired.length}개 보기 (${notAired.map((c) => c.item_no).join(", ")}번)`}
+                  </button>
+                )}
               </>
             )
           ) : !(tab === "cuts"

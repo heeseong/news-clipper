@@ -28,6 +28,11 @@ log = logging.getLogger(__name__)
 REJECTING = (Flag.LOW_CONFIDENCE, Flag.DURATION_MISMATCH, Flag.NOT_FOUND)
 OVERLAP = "OVERLAP"
 NO_SCRIPT = "NO_SCRIPT"
+# Rejected items after the last plausibly aligned item of the rundown were not broadcast (the end of
+# a cue sheet is cut on air: 11-30 and 11-23 뉴스데스크 15번~, 12-01 뉴스투데이 21·22번). They get
+# NOT_FOUND like an item the recording ends before: hidden from the review list and the editor's
+# previous/next, and need no review; a range set by hand still makes a clip (user, 2026-12-04).
+NOT_AIRED = "NOT_AIRED"
 MISMATCH_SHARE = 0.5  # flagged share of aligned items that means "wrong cue sheet"
 JOB_WARNING_PREFIX = "정렬: "
 
@@ -89,9 +94,27 @@ def plan_clips(
     )
     by_boundary = {b.order: b for b in boundaries}
 
+    def kept(a: ItemAlignment) -> bool:
+        """Aligned and not rejected (the clip's boundary flags when it is an upload item)."""
+        b = by_boundary.get(a.order)
+        return a.status == AlignStatus.ALIGNED and not any(f in REJECTING for f in (b.flags if b else a.flags))
+
+    last_aired = max((a.order for a in alignments if kept(a)), default=None)
+
     clips: list[ClipPlan] = []
+    not_aired: list[int] = []
     for it in uploads:
         a = by_order[it.order]
+        if last_aired is not None and it.order > last_aired and a.status != AlignStatus.NO_SCRIPT:
+            b = by_boundary.get(it.order)
+            if a.status == AlignStatus.NOT_FOUND or (b is not None and any(f in REJECTING for f in b.flags)):
+                flags = [str(f) for f in (b.flags if b else a.flags)] + [NOT_AIRED]
+                clips.append(
+                    ClipPlan(it.order, ClipStatus.NOT_FOUND, None, None, None, None,
+                             b.start if b else None, b.end if b else None, a.median_score, flags)  # fmt: skip
+                )
+                not_aired.append(it.order)
+                continue
         if a.status == AlignStatus.NOT_FOUND:
             clips.append(ClipPlan(it.order, ClipStatus.NOT_FOUND, None, None, None, None, None, None, None, [Flag.NOT_FOUND]))
             continue
@@ -125,13 +148,19 @@ def plan_clips(
 
     warnings = []
     aligned = [a for a in alignments if a.status == AlignStatus.ALIGNED]
+    aligned = [a for a in aligned if a.order not in not_aired]  # the end of the cue sheet cut on air
     flagged = [a for a in aligned if Flag.LOW_CONFIDENCE in a.flags or Flag.DURATION_MISMATCH in a.flags]
     if aligned and len(flagged) >= len(aligned) * MISMATCH_SHARE:
         warnings.append(
             f"{JOB_WARNING_PREFIX}큐시트와 녹화본이 맞지 않을 수 있습니다 (정렬된 아이템 {len(aligned)}개 중 "
             f"{len(flagged)}개가 판정 실패). 큐시트를 다시 골라 주세요"
         )
-    missing = [a.order for a in alignments if a.status == AlignStatus.NOT_FOUND]
+    if not_aired:
+        warnings.append(
+            f"{JOB_WARNING_PREFIX}방송되지 않은 것으로 보고 검수 목록에서 뺀 기사: {', '.join(map(str, not_aired))}번 "
+            "(큐시트 끝, 정렬 실패)"
+        )
+    missing = [a.order for a in alignments if a.status == AlignStatus.NOT_FOUND and a.order not in not_aired]
     if missing:
         warnings.append(f"{JOB_WARNING_PREFIX}녹화본에서 찾지 못한 아이템: {', '.join(map(str, missing))}번")
     return AlignmentResult(alignments, boundaries, clips, warnings)
