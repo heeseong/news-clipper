@@ -21,15 +21,18 @@ def _part(path: Path) -> Path:
 
 
 def needs_deinterlace(probe: ProbeResult, height: int, always: bool = False) -> bool:
-    """Deinterlace the proxy decode only when the picture is not shrunk at least by half (or
-    `always`). Shrinking 1080i to 360 lines hides the combing, and on the server (2026-12-04,
-    `app.media.bench`, 120 s of 1080i) skipping yadif cut the proxy step's CPU time by 37% with the
-    same 27/27 scene cuts. Final renders and thumbnails still deinterlace the original.
+    """Deinterlace the proxy decode when `always` (the default, setting `PROXY_DEINTERLACE`), or
+    otherwise only when the picture is not shrunk at least by half.
+
+    Skipping yadif on 1080i -> 360 cut the proxy step's CPU time by 37% with the same 27/27 scene
+    cuts on the server (2026-12-04, `app.media.bench`), but the review proxy of job 12 (11-24) then
+    showed several pictures blended over each other at transitions (items 2 and 5, job 11 with
+    yadif clean), so it is on again by default.
     """
     return probe.interlaced and (always or probe.height < 2 * height)
 
 
-def proxy_video_filter(probe: ProbeResult, height: int, always_deinterlace: bool = False) -> str:
+def proxy_video_filter(probe: ProbeResult, height: int, always_deinterlace: bool = True) -> str:
     filters = [DEINTERLACE] if needs_deinterlace(probe, height, always_deinterlace) else []
     filters += _scale_filters(probe, height)
     return ",".join(filters)
@@ -67,7 +70,7 @@ def make_proxy(
     height: int = 360,
     crf: int = 28,
     preset: str = "veryfast",
-    always_deinterlace: bool = False,
+    always_deinterlace: bool = True,
     scenes_out: Path | None = None,
     scene_threshold: float = 0.1,
     sprite_out: Path | None = None,
