@@ -91,6 +91,7 @@ def proxy_step(ctx: StepContext) -> None:
             height=s.proxy_height,
             crf=s.proxy_crf,
             preset=s.proxy_preset,
+            always_deinterlace=s.proxy_deinterlace,
             scenes_out=files.scenes,
             scene_threshold=s.scene_threshold,
             sprite_out=files.sprite,
