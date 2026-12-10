@@ -8,12 +8,13 @@ Ported from eval/poc/align_poc.py. Start:
 3. unless the acoustic model hears >= 4 syllables between that cut and the silence before the
    lead: a greeting, possibly begun over the studio wide shot (11-05, 11-11), so it is left out;
 4. without a usable cut: inside the silence before the lead (silence end - 0.5 s), else onset - 0.3 s.
-Briefs (straight items) use the same rules, ending at their last sentence instead of a sign-off.
-A brief also ends at a next-item cut up to 10 s after its last sentence when the model hears no
-speech in between (its footage runs on silently); a report keeps the ±3 s rule.
-End: the cut that opens the next aligned item (found from that item's lead onset the same way)
-- ½ frame, if it lies within ±3 s of the sign-off end; otherwise sign-off end + 0.4 s (the
-sign-off, last in its window, can absorb up to ~2 s of the following audio).
+Briefs (straight items) use the same start rules.
+End of a report: the cut that opens the next aligned item (found from that item's lead onset the
+same way) - ½ frame, if it lies within ±3 s of the sign-off end; otherwise sign-off end + END_PAD.
+End of a brief: its last sentence + END_PAD, or the next item's cut - ½ frame if that comes first
+(user, 2026-12-10: no waiting for the next anchor shot over silent footage; before, a brief ran on
+to a next-item cut up to 10 s later when nothing was said in between).
+END_PAD is 1 s (user, 2026-12-10; the PoC had 0.4 s).
 A report without a sign-off (데스크대담: the script ends with the anchor's thanks, then the guest
 answers off script) also ends at that cut up to NO_SIGNOFF_MAX_TAIL after its last sentence
 (11-25 뉴스데스크 3번: last sentence 667.3 s, guest's "감사합니다", next anchor cut 670.7 s; the clip
@@ -36,13 +37,12 @@ from .logprobs import LogProbs
 
 START_SNAP = (-3.0, 0.5)  # cut search range around the lead onset
 END_CUT_RANGE = 3.0  # next item's cut must be within this of the sign-off end
-# Briefs (2026-11-20): their footage often runs on silently after the last sentence. The clip may
-# reach a next-item cut further away if nothing is said in between (fewer syllables than a greeting).
-BRIEF_MAX_TAIL = 10.0  # at most this long after the last sentence
+BRIEF_MAX_TAIL = 10.0  # speech must resume this soon after an item for `speech_resumes`
 NO_SIGNOFF_MAX_TAIL = 10.0  # a report without a sign-off may reach the next item's cut this far
-TAIL_SPEECH_GUARD = 0.2
-RESUME_SILENCE_START = (-0.3, 1.0)  # the silence after the last sentence starts within this of its end  # skip the very end of the last sentence when listening for speech
-END_PAD = 0.4
+TAIL_SPEECH_GUARD = 0.2  # skip the very end of the last sentence when listening for speech
+RESUME_SILENCE_START = (-0.3, 1.0)  # the silence after the last sentence starts within this of its end
+END_PAD = 1.0  # after the last word when no next-item cut is used (user, 2026-12-10; PoC 0.4)
+MEASURE_PAD = 0.4  # the spoken part's end for the duration check (unchanged from the PoC)
 GREETING_SYLLABLES = 4  # syllables between cut and lead that mean "a greeting"
 SILENCE_BEFORE_LEAD = (-1.5, 0.7)  # silence end within [onset - 1.5, onset + 0.7]
 SILENCE_START_BACKOFF = 0.5
@@ -94,14 +94,6 @@ def clip_start(
         a, b = gap[-1]
         return max(a, b - SILENCE_START_BACKOFF), "silence"
     return lead_onset - NO_SILENCE_BACKOFF, "align"
-
-
-def silent_tail(last_offset: float, cut: float, next_onset: float, lp: LogProbs) -> bool:
-    """Nothing is said between a brief's last sentence and the next item's cut."""
-    if not (last_offset < cut <= last_offset + BRIEF_MAX_TAIL):
-        return False
-    heard = lp.syllables_between(last_offset + TAIL_SPEECH_GUARD, min(cut, next_onset))
-    return heard < GREETING_SYLLABLES
 
 
 def speech_resumes(last_offset: float, silences: list[tuple[float, float]]) -> float | None:
@@ -162,11 +154,14 @@ def decide_boundaries(
             nxt = speech_resumes(signoff.offset, silences) or nxt
         if nxt is not None:
             cut = snap_before(nxt, cut_arr)
-            if cut is not None and (
-                abs(cut - signoff.offset) <= END_CUT_RANGE
-                or (a.order not in report_orders and silent_tail(signoff.offset, cut, nxt, lp))
-                or (Flag.NO_SIGNOFF in flags and signoff.offset < cut <= signoff.offset + NO_SIGNOFF_MAX_TAIL)
-            ):
+            if a.order in report_orders:
+                use = cut is not None and (
+                    abs(cut - signoff.offset) <= END_CUT_RANGE
+                    or (Flag.NO_SIGNOFF in flags and signoff.offset < cut <= signoff.offset + NO_SIGNOFF_MAX_TAIL)
+                )
+            else:  # a brief stops at the next anchor shot only if it comes before last word + END_PAD
+                use = cut is not None and signoff.offset - END_CUT_RANGE <= cut < signoff.offset + END_PAD
+            if use:
                 end, end_snap = cut - 0.5 / fps, "next_item_cut"  # stop before the blended cut frame
         if partial and end_snap == "align":
             # The last read sentence's end is often stretched over the silence after it (11-30 14번:
@@ -181,7 +176,7 @@ def decide_boundaries(
         # A brief's length is checked on its spoken part: the silent footage tail is not counted;
         # nor the off-script tail of a report without a sign-off.
         spoken_only = a.order not in report_orders or Flag.NO_SIGNOFF in flags
-        measured_end = min(end, signoff.offset + END_PAD) if spoken_only else end
+        measured_end = min(end, signoff.offset + MEASURE_PAD) if spoken_only else end
         if not partial and duration_off(measured_end - start, planned.get(a.order)):
             flags.append(Flag.DURATION_MISMATCH)
         out.append(
