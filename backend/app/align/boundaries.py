@@ -41,6 +41,7 @@ BRIEF_MAX_TAIL = 10.0  # speech must resume this soon after an item for `speech_
 NO_SIGNOFF_MAX_TAIL = 10.0  # a report without a sign-off may reach the next item's cut this far
 TAIL_SPEECH_GUARD = 0.2  # skip the very end of the last sentence when listening for speech
 RESUME_SILENCE_START = (-0.3, 1.0)  # the silence after the last sentence starts within this of its end
+RESUME_GAP = 0.3  # silences closer than this are one silence for `speech_resumes`
 END_PAD = 1.0  # after the last word when no next-item cut is used (user, 2026-12-10; PoC 0.4)
 MEASURE_PAD = 0.4  # the spoken part's end for the duration check (unchanged from the PoC)
 GREETING_SYLLABLES = 4  # syllables between cut and lead that mean "a greeting"
@@ -97,8 +98,16 @@ def clip_start(
 
 
 def speech_resumes(last_offset: float, silences: list[tuple[float, float]]) -> float | None:
-    """End of the silence right after `last_offset`, if speech resumes within BRIEF_MAX_TAIL."""
-    for a, b in silences:
+    """End of the silence right after `last_offset`, if speech resumes within BRIEF_MAX_TAIL.
+    Silences split by a click shorter than RESUME_GAP count as one (11-26 뉴스데스크 11번: silence
+    1360.22-1360.50 and 1360.58-1363.63 s; speech resumed at 1363.6 s, not 1360.5 s)."""
+    merged: list[list[float]] = []
+    for a, b in sorted(silences):
+        if merged and a - merged[-1][1] < RESUME_GAP:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    for a, b in merged:
         if last_offset + RESUME_SILENCE_START[0] <= a <= last_offset + RESUME_SILENCE_START[1]:
             return b if b <= last_offset + BRIEF_MAX_TAIL else None
     return None

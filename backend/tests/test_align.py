@@ -717,3 +717,13 @@ def test_report_before_a_rejected_item_ends_at_the_cut_where_speech_resumes():
     assert fixed.end_snap == "next_item_cut" and fixed.end == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
     # Next item not found at all: the same.
     assert end_of_2([res[1], res[2], aligner.ItemAlignment(3, AlignStatus.NOT_FOUND)]).end_snap == "next_item_cut"
+
+
+def test_speech_resumes_after_a_silence_split_by_a_click():
+    """Server values, 11-26 뉴스데스크 11번 (job 19): a 0.08 s click split the silence after it."""
+    silences = [(1360.2244, 1360.4961), (1360.5767, 1363.6255), (1370.5928, 1376.8549)]
+    assert boundaries.speech_resumes(1360.379, silences) == pytest.approx(1363.6255)
+    cuts = np.asarray([1360.9262, 1362.5946, 1370.6693])
+    assert boundaries.snap_before(1363.6255, cuts) == pytest.approx(1362.5946)
+    # A real gap (speech between) is not bridged.
+    assert boundaries.speech_resumes(10.0, [(10.1, 11.0), (11.5, 13.0)]) == pytest.approx(11.0)
