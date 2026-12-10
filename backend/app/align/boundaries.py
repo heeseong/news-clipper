@@ -14,6 +14,10 @@ speech in between (its footage runs on silently); a report keeps the ±3 s rule.
 End: the cut that opens the next aligned item (found from that item's lead onset the same way)
 - ½ frame, if it lies within ±3 s of the sign-off end; otherwise sign-off end + 0.4 s (the
 sign-off, last in its window, can absorb up to ~2 s of the following audio).
+A report without a sign-off (데스크대담: the script ends with the anchor's thanks, then the guest
+answers off script) also ends at that cut up to NO_SIGNOFF_MAX_TAIL after its last sentence
+(11-25 뉴스데스크 3번: last sentence 667.3 s, guest's "감사합니다", next anchor cut 670.7 s; the clip
+ended at 667.7 s, mid-shot. 2026-12-10, not part of the PoC).
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ END_CUT_RANGE = 3.0  # next item's cut must be within this of the sign-off end
 # Briefs (2026-11-20): their footage often runs on silently after the last sentence. The clip may
 # reach a next-item cut further away if nothing is said in between (fewer syllables than a greeting).
 BRIEF_MAX_TAIL = 10.0  # at most this long after the last sentence
+NO_SIGNOFF_MAX_TAIL = 10.0  # a report without a sign-off may reach the next item's cut this far
 TAIL_SPEECH_GUARD = 0.2  # skip the very end of the last sentence when listening for speech
 END_PAD = 0.4
 GREETING_SYLLABLES = 4  # syllables between cut and lead that mean "a greeting"
@@ -139,6 +144,7 @@ def decide_boundaries(
             if cut is not None and (
                 abs(cut - signoff.offset) <= END_CUT_RANGE
                 or (a.order not in report_orders and silent_tail(signoff.offset, cut, nxt, lp))
+                or (Flag.NO_SIGNOFF in flags and signoff.offset < cut <= signoff.offset + NO_SIGNOFF_MAX_TAIL)
             ):
                 end, end_snap = cut - 0.5 / fps, "next_item_cut"  # stop before the blended cut frame
         if partial and end_snap == "align":
@@ -151,8 +157,10 @@ def decide_boundaries(
                     end, end_snap = float(cut) - 0.5 / fps, "tail_cut"
                 else:
                     break
-        # A brief's length is checked on its spoken part: the silent footage tail is not counted.
-        measured_end = end if a.order in report_orders else min(end, signoff.offset + END_PAD)
+        # A brief's length is checked on its spoken part: the silent footage tail is not counted;
+        # nor the off-script tail of a report without a sign-off.
+        spoken_only = a.order not in report_orders or Flag.NO_SIGNOFF in flags
+        measured_end = min(end, signoff.offset + END_PAD) if spoken_only else end
         if not partial and duration_off(measured_end - start, planned.get(a.order)):
             flags.append(Flag.DURATION_MISMATCH)
         out.append(
