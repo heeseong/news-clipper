@@ -18,6 +18,11 @@ A report without a sign-off (데스크대담: the script ends with the anchor's 
 answers off script) also ends at that cut up to NO_SIGNOFF_MAX_TAIL after its last sentence
 (11-25 뉴스데스크 3번: last sentence 667.3 s, guest's "감사합니다", next anchor cut 670.7 s; the clip
 ended at 667.7 s, mid-shot. 2026-12-10, not part of the PoC).
+When the next spoken item was rejected (LOW_CONFIDENCE / DURATION_MISMATCH) or not found, its
+aligned onset cannot be trusted: the next item is taken to start where speech resumes after the
+silence that follows this item (within BRIEF_MAX_TAIL). 11-26 뉴스데스크 12번 was cut on air after
+its first sentence and misaligned 20 s later, so 11번 ended at its last word, 2 s before the anchor
+cut (2026-12-10, not part of the PoC).
 """
 
 from __future__ import annotations
@@ -35,7 +40,8 @@ END_CUT_RANGE = 3.0  # next item's cut must be within this of the sign-off end
 # reach a next-item cut further away if nothing is said in between (fewer syllables than a greeting).
 BRIEF_MAX_TAIL = 10.0  # at most this long after the last sentence
 NO_SIGNOFF_MAX_TAIL = 10.0  # a report without a sign-off may reach the next item's cut this far
-TAIL_SPEECH_GUARD = 0.2  # skip the very end of the last sentence when listening for speech
+TAIL_SPEECH_GUARD = 0.2
+RESUME_SILENCE_START = (-0.3, 1.0)  # the silence after the last sentence starts within this of its end  # skip the very end of the last sentence when listening for speech
 END_PAD = 0.4
 GREETING_SYLLABLES = 4  # syllables between cut and lead that mean "a greeting"
 SILENCE_BEFORE_LEAD = (-1.5, 0.7)  # silence end within [onset - 1.5, onset + 0.7]
@@ -98,6 +104,18 @@ def silent_tail(last_offset: float, cut: float, next_onset: float, lp: LogProbs)
     return heard < GREETING_SYLLABLES
 
 
+def speech_resumes(last_offset: float, silences: list[tuple[float, float]]) -> float | None:
+    """End of the silence right after `last_offset`, if speech resumes within BRIEF_MAX_TAIL."""
+    for a, b in silences:
+        if last_offset + RESUME_SILENCE_START[0] <= a <= last_offset + RESUME_SILENCE_START[1]:
+            return b if b <= last_offset + BRIEF_MAX_TAIL else None
+    return None
+
+
+def _rejected(a: ItemAlignment) -> bool:
+    return a.status != AlignStatus.ALIGNED or Flag.LOW_CONFIDENCE in a.flags or Flag.DURATION_MISMATCH in a.flags
+
+
 def decide_boundaries(
     alignments: list[ItemAlignment],
     upload_orders: set[int],
@@ -139,6 +157,9 @@ def decide_boundaries(
         start, start_snap = clip_start(lead_onset, cut_arr, silences, lp, fps)
         end, end_snap = signoff.offset + END_PAD, "align"
         nxt = next((t for o, t in item_starts if o > a.order), None)
+        following = next((x for x in alignments if x.order > a.order and x.status != AlignStatus.NO_SCRIPT), None)
+        if following is not None and _rejected(following):
+            nxt = speech_resumes(signoff.offset, silences) or nxt
         if nxt is not None:
             cut = snap_before(nxt, cut_arr)
             if cut is not None and (
