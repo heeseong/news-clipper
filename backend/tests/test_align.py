@@ -146,9 +146,9 @@ def test_report_boundaries_snap_to_anchor_cuts():
         cut = b.cuts[order - 1]
         assert c.start == pytest.approx(cut + 1 / FPS, abs=1e-3) and c.start_snap == "scene"
         assert c.end == pytest.approx(b.cuts[nxt - 1] - 0.5 / FPS, abs=1e-3) and c.end_snap == "next_item_cut"
-    # The last report has no next item: sign-off end + 0.4 s.
+    # The last report has no next item: sign-off end + END_PAD (1 s).
     last = clips[4]
-    assert last.end_snap == "align" and last.end == pytest.approx(b.ends[4] + 0.4, abs=0.3)
+    assert last.end_snap == "align" and last.end == pytest.approx(b.ends[4] + boundaries.END_PAD, abs=0.3)
     assert result.warnings == []
 
 
@@ -362,7 +362,8 @@ def test_align_step_creates_clips(aligned_job):
         assert set(clips) == {1, 2, 3}  # reports and the straight brief
         brief = clips[2]
         assert brief.start_sec == pytest.approx(b.cuts[1] + 1 / FPS, abs=1e-3)
-        assert brief.end_sec == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
+        # Last word + 1 s, or the next anchor cut if that comes first (2026-12-10)
+        assert brief.end_sec == pytest.approx(min(b.ends[2] + boundaries.END_PAD, b.cuts[2] - 0.5 / FPS), abs=0.3)
         assert brief.flags == []  # no sign-off is expected in a brief
         assert clips[1].start_sec == pytest.approx(b.cuts[0] + 1 / FPS, abs=1e-3)
         assert clips[1].end_sec == pytest.approx(b.cuts[1] - 0.5 / FPS, abs=1e-3)
@@ -451,33 +452,37 @@ def test_briefs_are_clipped_without_signoff_flag():
     report_without_signoff = AlignItem(3, ItemType.REPORT, True, b.items[2].planned_seconds, None, R3[:-1])
     items = [b.items[0], b.items[1], report_without_signoff]
     clips = {c.order: c for c in plan_clips(b.lp, items, b.cuts, b.silences, FPS).clips}
-    assert clips[2].flags == [] and clips[2].start_snap == "scene" and clips[2].end_snap == "next_item_cut"
+    assert clips[2].flags == [] and clips[2].start_snap == "scene" and clips[2].end_snap in ("align", "next_item_cut")
     assert "NO_SIGNOFF" in clips[3].flags  # a report is expected to sign off
 
 
-def test_brief_end_reaches_a_later_cut_over_silent_footage():
+def test_brief_ends_a_second_after_its_last_word_over_silent_footage():
+    """User, 2026-12-10: a brief does not wait for the next anchor shot (before: up to 10 s later)."""
     b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=6.0)  # 6 s of silent footage
     items = b.items
-    # A report without a sign-off in the same place also reaches the cut (NO_SIGNOFF_MAX_TAIL,
-    # 2026-12-10); a report with one keeps the ±3 s rule (test_report_without_signoff_...).
+    result = plan_clips(b.lp, items, b.cuts, b.silences, FPS)
+    brief = {x.order: x for x in result.boundaries}[2]
+    assert brief.end_snap == "align"
+    assert brief.end == pytest.approx(brief.signoff_end + boundaries.END_PAD, abs=1e-3)
+    # A report without a sign-off in the same place reaches the cut (NO_SIGNOFF_MAX_TAIL).
     report2 = AlignItem(2, ItemType.REPORT, True, items[1].planned_seconds, None, B2)
-    for second, expect in ((items[1], "next_item_cut"), (report2, "next_item_cut")):
-        clips = {c.order: c for c in plan_clips(b.lp, [items[0], second, items[2]], b.cuts, b.silences, FPS).clips}
-        assert clips[2].end_snap == expect
-        if expect == "next_item_cut":
-            assert clips[2].end == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
+    clips = {c.order: c for c in plan_clips(b.lp, [items[0], report2, items[2]], b.cuts, b.silences, FPS).clips}
+    assert clips[2].end_snap == "next_item_cut"
+    assert clips[2].end == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
 
 
-def test_brief_end_stays_when_something_is_said_before_the_cut():
+def test_brief_stops_at_a_next_anchor_cut_within_its_second():
     b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=6.0)
-    # Speech (not in any script) in the gap after the brief.
-    extra = speech_logprobs(b.lp.duration, [(b.ends[2] + 2.0, FILLER)], b.lp.vocab)
-    spoken = extra.lpz.argmax(axis=1) != extra.blank
-    lpz = b.lp.lpz.copy()
-    lpz[spoken] = extra.lpz[spoken]
-    lp = LogProbs(lpz, b.lp.frame_sec, 0.0, b.lp.vocab, b.lp.blank)
-    assert not boundaries.silent_tail(b.ends[2], b.cuts[2], b.starts[3], lp)
-    assert boundaries.silent_tail(b.ends[2], b.cuts[2], b.starts[3], b.lp)
+    res = {a.order: a for a in align_rundown(b.lp, b.items, b.cuts)}
+    early_cut = res[2].offset + 0.5  # the anchor shot comes back half a second after the last word
+    planned = {it.order: it.planned_seconds for it in b.items}
+    cuts = [c for c in b.cuts if c != b.cuts[2]] + [early_cut]
+    nxt = res[3]
+    moved = [aligner.TimedSentence(s.index, s.sentence, s.onset - (b.cuts[2] - early_cut), s.offset, s.score)
+             for s in nxt.sentences]  # fmt: skip
+    nxt = aligner.ItemAlignment(3, AlignStatus.ALIGNED, moved)
+    out = boundaries.decide_boundaries([res[1], res[2], nxt], {2}, set(), planned, cuts, [], b.lp, FPS)[0]
+    assert out.end_snap == "next_item_cut" and out.end == pytest.approx(early_cut - 0.5 / FPS, abs=1e-3)
 
 
 def test_chunk_spans_feed_the_last_chunk_at_full_length():
@@ -696,20 +701,19 @@ def test_report_without_signoff_ends_at_the_next_cut_up_to_ten_seconds(gap, snap
     assert {x.order: x for x in plan_clips(b.lp, b.items, b.cuts, b.silences, FPS).boundaries}[1].end_snap == "align"
 
 
-def test_brief_before_a_rejected_item_ends_at_the_cut_where_speech_resumes():
+def test_report_before_a_rejected_item_ends_at_the_cut_where_speech_resumes():
     """11-26 뉴스데스크 11·12번: 12번 was cut on air after its first sentence and aligned 20 s later
-    (rejected); 11번 must still end at the anchor cut before the next speech, not at its last word."""
-    b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=2.0)
+    (rejected); the item before it must still end at the anchor cut before the next speech."""
+    b = broadcast([(1, R1, True), (2, R3, True), (3, R4, True)], gap=2.0)
     res = {a.order: a for a in align_rundown(b.lp, b.items, b.cuts)}
     late = [aligner.TimedSentence(s.index, s.sentence, s.onset + 20.0, s.offset + 20.0, -7.5) for s in res[3].sentences]
     res[3] = aligner.ItemAlignment(3, AlignStatus.ALIGNED, late, flags=[aligner.Flag.LOW_CONFIDENCE])
     planned = {it.order: it.planned_seconds for it in b.items}
 
-    def brief_end(alignments):
-        out = boundaries.decide_boundaries(alignments, {2}, set(), planned, b.cuts, b.silences, b.lp, FPS)
-        return out[0]
+    def end_of_2(alignments):
+        return boundaries.decide_boundaries(alignments, {2}, {2}, planned, b.cuts, b.silences, b.lp, FPS)[0]
 
-    fixed = brief_end([res[1], res[2], res[3]])
+    fixed = end_of_2([res[1], res[2], res[3]])
     assert fixed.end_snap == "next_item_cut" and fixed.end == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
     # Next item not found at all: the same.
-    assert brief_end([res[1], res[2], aligner.ItemAlignment(3, AlignStatus.NOT_FOUND)]).end_snap == "next_item_cut"
+    assert end_of_2([res[1], res[2], aligner.ItemAlignment(3, AlignStatus.NOT_FOUND)]).end_snap == "next_item_cut"
