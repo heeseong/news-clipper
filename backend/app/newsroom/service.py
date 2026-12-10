@@ -69,8 +69,10 @@ def exclude_previous_broadcast(
     program: ProgramInfo,
     raw_items: list[dict[str, Any]],
     items: list[ParsedItem],
+    not_aired_ids: set[int] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """Leave out items that `program.dedupe_program` aired the previous day (dedupe.py).
+    `not_aired_ids`: articles of that broadcast judged not broadcast (`previous_not_aired`).
 
     Returns the compared cue sheet (raw) and warnings. A missing previous cue sheet only warns:
     nothing is left out then (every clip is reviewed before upload anyway). Transient newsroom
@@ -87,8 +89,32 @@ def exclude_previous_broadcast(
         return None, [f"{label} 큐시트를 찾지 못해 이미 방송된 기사를 빼지 못했습니다 ({match.reason})"]
     prev_raw = provider.get_items(match.chosen.cue_sheet_id)
     prev_items = parse_items(prev_raw, None)
-    dedupe.exclude_aired(raw_items, items, dedupe.aired_items(prev_raw, prev_items), label)
+    dedupe.exclude_aired(raw_items, items, dedupe.aired_items(prev_raw, prev_items), label, not_aired_ids or set())
     return {"rundown": match.chosen.raw, "items": prev_raw}, []
+
+
+def previous_not_aired(session: Session, program: ProgramInfo, broadcast_date: date) -> set[int]:
+    """Article ids judged not broadcast (`NOT_AIRED`) in the latest job of `program.dedupe_program`
+    on the previous day, if it was processed here."""
+    if not program.dedupe_program:
+        return set()
+    day = dedupe.previous_day(broadcast_date)
+    job_id = session.scalar(
+        select(Job.id)
+        .join(ProgramProfile, Job.program_id == ProgramProfile.id)
+        .join(Rundown, Rundown.job_id == Job.id)
+        .where(ProgramProfile.name == program.dedupe_program, Job.broadcast_date == day)
+        .order_by(Job.id.desc())
+        .limit(1)
+    )
+    if job_id is None:
+        return set()
+    rows = session.execute(
+        select(RundownItem.article_id, Clip.flags)
+        .join(Clip, Clip.rundown_item_id == RundownItem.id)
+        .where(Clip.job_id == job_id)
+    ).all()
+    return {aid for aid, flags in rows if aid is not None and "NOT_AIRED" in (flags or [])}
 
 
 def find_rundown(
@@ -131,6 +157,7 @@ def fetch(
     broadcast_date: date,
     program: ProgramInfo,
     cue_sheet_id: int | None = None,
+    not_aired_ids: set[int] | None = None,
 ) -> FetchedRundown:
     match = find_rundown(provider, broadcast_date, program, cue_sheet_id)
     if match.chosen is None:
@@ -139,7 +166,9 @@ def fetch(
     summary = provider.get_rundown(match.chosen.cue_sheet_id)
     raw_items = provider.get_items(summary.cue_sheet_id)
     items = parse_items(raw_items, program.excluded_sources)
-    compared, dedupe_warnings = exclude_previous_broadcast(provider, broadcast_date, program, raw_items, items)
+    compared, dedupe_warnings = exclude_previous_broadcast(
+        provider, broadcast_date, program, raw_items, items, not_aired_ids
+    )
     warnings = [*version_warnings(summary), *item_warnings(items), *dedupe_warnings]
     if summary.broadcast_date and summary.broadcast_date != broadcast_date:
         warnings.append(

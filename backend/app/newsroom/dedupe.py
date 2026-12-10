@@ -9,6 +9,11 @@ An item of today's cue sheet is "the same article" as an item of the compared cu
 A matched article whose script was shortened or re-edited for the new program is a new article
 and stays an upload target: the spoken text must be at least SAME_TEXT_RATIO similar to count as
 the same broadcast.
+
+The compared cue sheet lists what was planned, not what aired: its last items are often cut on
+air. When the compared broadcast was processed here, the articles judged not broadcast there
+(`NOT_AIRED`, align/service.py) are not "already aired" (11-26 뉴스투데이 9~11번: on the 11-25
+뉴스데스크 cue sheet as 16, 18, 19번, cut on air, left out by mistake; 2026-12-10).
 """
 
 from __future__ import annotations
@@ -75,9 +80,11 @@ def exclude_aired(
     items: list[RundownItem],
     aired: list[Aired],
     label: str,
+    not_aired_ids: set[int] | frozenset[int] = frozenset(),
 ) -> list[RundownItem]:
     """Mark upload targets that already aired. `label` names the compared broadcast, e.g.
-    "11-19 뉴스데스크". Returns the items (updated in place)."""
+    "11-19 뉴스데스크". `not_aired_ids`: article ids of compared items that were not broadcast.
+    Returns the items (updated in place)."""
     by_id = {i: a for a in aired for i in a.ids}
     by_title = {(a.title_key, a.reporter): a for a in aired}
     for raw, it in zip(raw_items, items, strict=True):
@@ -89,6 +96,9 @@ def exclude_aired(
             match = by_title.get((title_key(it.title.clean), it.reporter))
             how = "제목·기자"
         if match is None:
+            continue
+        if match.ids & not_aired_ids:
+            it.dedupe_note = f"{label} {match.order}번 기사였지만 그 방송에서 나가지 않음: 업로드"
             continue
         ratio = similarity(spoken_text(it), match.text)
         if ratio >= SAME_TEXT_RATIO:

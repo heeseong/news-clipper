@@ -152,3 +152,35 @@ def test_dev_fixture_morning_news_repeats_one_desk_item(client):
         assert body["counts"]["aired"] == 1 and body["counts"]["uploads"] == 2
     finally:
         factory.set_provider(None)
+
+
+def test_desk_article_cut_on_air_is_not_already_aired():
+    """11-26 뉴스투데이 9~11번: on the 11-25 뉴스데스크 cue sheet (16, 18, 19번) but cut on air."""
+    p = provider([article(1, 1001, 500), article(2, 1002, 600, title="늦은 소식(R)")],
+                 [article(1, 2001, 500), article(2, 2002, 600, title="늦은 소식(R)")])  # fmt: skip
+    fetched = service.fetch(p, TODAY, TODAY_PROGRAM, not_aired_ids={1002})
+    assert [i.upload for i in fetched.items] == [False, True]
+    assert fetched.items[1].dedupe_note == "11-19 뉴스데스크 2번 기사였지만 그 방송에서 나가지 않음: 업로드"
+
+
+def test_previous_not_aired_reads_the_desk_job(app_env):
+    from app.core.db import session_scope
+    from app.models import Clip, ClipStatus, Job, JobStatus, ProgramProfile, Rundown, RundownItem
+
+    with session_scope() as s:
+        desk = ProgramProfile(name="뉴스데스크")
+        s.add(desk)
+        s.flush()
+        for day, flags in ((DESK_DAY, ["LOW_CONFIDENCE", "NOT_AIRED"]), (date(2026, 11, 18), ["NOT_AIRED"])):
+            job = Job(status=JobStatus.REVIEW_READY, program=desk, broadcast_date=day)
+            rd = Rundown(job=job, newsroom_rundown_id=1, program_name="뉴스데스크 ", broadcast_date=day)
+            aired = RundownItem(item_no=1, article_id=1001, type="R", upload=True, title="a")
+            cut = RundownItem(item_no=2, article_id=1002 if day == DESK_DAY else 9999, type="S", upload=True,
+                              title="b")  # fmt: skip
+            rd.items = [aired, cut]
+            s.add_all([job, rd])
+            s.flush()
+            s.add_all([Clip(job_id=job.id, rundown_item_id=aired.id, status=ClipStatus.DRAFT, flags=[]),
+                       Clip(job_id=job.id, rundown_item_id=cut.id, status=ClipStatus.NOT_FOUND, flags=flags)])  # fmt: skip
+        assert service.previous_not_aired(s, TODAY_PROGRAM, TODAY) == {1002}
+        assert service.previous_not_aired(s, service.ProgramInfo("뉴스데스크", None, None), TODAY) == set()
