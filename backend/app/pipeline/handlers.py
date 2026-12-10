@@ -167,9 +167,10 @@ def newsroom_step(ctx: StepContext) -> None:
             raise StepError("방송일이 없어 큐시트를 찾을 수 없습니다")
         broadcast_date = job.broadcast_date
         program = newsroom.ProgramInfo.of(job.program)
+        not_aired = newsroom.previous_not_aired(session, program, broadcast_date)
     cue_sheet_id = ctx.params.get("cue_sheet_id")
     try:
-        fetched = newsroom.fetch(get_provider(), broadcast_date, program, cue_sheet_id)
+        fetched = newsroom.fetch(get_provider(), broadcast_date, program, cue_sheet_id, not_aired)
     except newsroom.RundownNotFound as e:
         raise StepWaiting(f"큐시트 대기: {e}") from e
     except NewsroomUnavailable as e:
@@ -192,11 +193,12 @@ def _recheck_edition(job_id: int) -> None:
             return
         cue_sheet_id, edition = rundown.newsroom_rundown_id, rundown.edition
         broadcast_date, program = job.broadcast_date, newsroom.ProgramInfo.of(job.program)
+        not_aired = newsroom.previous_not_aired(session, program, broadcast_date)
     try:
         provider = get_provider()
         if provider.get_rundown(cue_sheet_id).version == edition:
             return
-        fetched = newsroom.fetch(provider, broadcast_date, program, cue_sheet_id)
+        fetched = newsroom.fetch(provider, broadcast_date, program, cue_sheet_id, not_aired)
     except (NewsroomError, newsroom.RundownNotFound) as e:
         log.warning("cue sheet edition check failed", extra={"job_id": job_id, "error": str(e)})
         return
