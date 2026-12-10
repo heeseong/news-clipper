@@ -742,3 +742,35 @@ def test_partly_read_brief_ends_a_second_after_its_words_not_at_a_cut_on_them():
     cut = words_end
     b = boundaries.decide_boundaries([a], {1}, set(), {1: items[0].planned_seconds}, [cut], silences, lp, FPS)[0]
     assert b.end_snap == "align" and b.end == pytest.approx(words_end + 0.03 + boundaries.END_PAD, abs=1e-3)
+
+
+def _stretched_brief(gap: float):
+    """A brief (2) between reports, its last sentence's aligned end stretched to the next lead."""
+    b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=gap)
+    res = {a.order: a for a in align_rundown(b.lp, b.items, b.cuts)}
+    last = res[2].sentences[-1]
+    words_end = last.offset
+    res[2].sentences[-1] = aligner.TimedSentence(last.index, last.sentence, last.onset, res[3].onset, last.score)
+    planned = {it.order: it.planned_seconds for it in b.items}
+    return b, res, words_end, planned
+
+
+def test_fully_read_brief_ends_a_second_after_its_words_when_its_end_is_stretched():
+    """Job 21: 5 of 9 briefs had their aligned end stretched into the silence before the next anchor
+    shot and ran on 2-3.5 s after the words (to that cut). User: 단신도 말끝 + 1초."""
+    b, res, words_end, planned = _stretched_brief(gap=4.0)
+    silence = next(s for s in b.silences if s[0] >= words_end - 0.1)
+    out = boundaries.decide_boundaries([res[1], res[2], res[3]], {2}, {1, 3}, planned, b.cuts, b.silences, b.lp, FPS)
+    brief = out[0]
+    assert brief.end_snap == "align"
+    assert brief.end == pytest.approx(silence[0] + boundaries.END_PAD, abs=1e-3)
+    assert brief.end < b.cuts[2]
+
+
+def test_a_pause_before_the_last_syllables_is_not_the_end():
+    """A silence that stops well before the aligned end (more words follow it) is a pause."""
+    b, res, words_end, planned = _stretched_brief(gap=4.0)
+    last = res[2].sentences[-1]
+    pause = [(last.onset + 0.5, last.onset + 0.9)]  # inside the sentence, speech after it
+    sent = aligner.TimedSentence(last.index, last.sentence, last.onset, words_end, last.score)
+    assert boundaries.spoken_end(sent, pause, b.lp) == pytest.approx(words_end)

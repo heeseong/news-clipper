@@ -41,6 +41,7 @@ BRIEF_MAX_TAIL = 10.0  # speech must resume this soon after an item for `speech_
 NO_SIGNOFF_MAX_TAIL = 10.0  # a report without a sign-off may reach the next item's cut this far
 TAIL_SPEECH_GUARD = 0.2  # skip the very end of the last sentence when listening for speech
 RESUME_SILENCE_START = (-0.3, 1.0)  # the silence after the last sentence starts within this of its end
+SPOKEN_END_REACH = 0.3  # `spoken_end`: the silence reaches at least this close to the aligned end
 RESUME_GAP = 0.3  # silences closer than this are one silence for `speech_resumes`
 END_PAD = 1.0  # after the last word when no next-item cut is used (user, 2026-12-10; PoC 0.4)
 MEASURE_PAD = 0.4  # the spoken part's end for the duration check (unchanged from the PoC)
@@ -117,9 +118,17 @@ def spoken_end(signoff, silences: list[tuple[float, float]], lp: LogProbs) -> fl
     """Where the last read sentence of a partly read item really stops: its aligned end is often
     stretched over the silence after it (11-30 14번: 5 s; 11-25 뉴스데스크 15번, job 21: words stop at
     1320.18 s, aligned end 1320.73 s, a cut at 1320.15 s). The start of a silence inside the sentence's
-    span with nothing said after it, else the aligned end (2026-12-10)."""
-    for a, _b in sorted(silences):
-        if signoff.onset < a < signoff.offset and lp.syllables_between(a, signoff.offset) < GREETING_SYLLABLES:
+    span with nothing said after it, else the aligned end (2026-12-10).
+    The silence must reach the aligned end (SPOKEN_END_REACH), so a pause before the last few
+    syllables is not taken for the end. Briefs use it too (job 21: 5 of 9 fully read briefs had their
+    end stretched 2-4.5 s into the silence before the next anchor shot, so they ran on 2-3.5 s instead
+    of 1 s; found by the server session, 2026-12-10)."""
+    for a, b in sorted(silences):
+        if (
+            signoff.onset < a < signoff.offset
+            and b >= signoff.offset - SPOKEN_END_REACH
+            and lp.syllables_between(a, signoff.offset) < GREETING_SYLLABLES
+        ):
             return a
     return signoff.offset
 
@@ -167,7 +176,8 @@ def decide_boundaries(
             k = len(a.sentences) - 1
         signoff = a.sentences[k]
         start, start_snap = clip_start(lead_onset, cut_arr, silences, lp, fps)
-        last_word = spoken_end(signoff, silences, lp) if partial else signoff.offset
+        brief = a.order not in report_orders
+        last_word = spoken_end(signoff, silences, lp) if partial or brief else signoff.offset
         end, end_snap = last_word + END_PAD, "align"
         nxt = next((t for o, t in item_starts if o > a.order), None)
         following = next((x for x in alignments if x.order > a.order and x.status != AlignStatus.NO_SCRIPT), None)
