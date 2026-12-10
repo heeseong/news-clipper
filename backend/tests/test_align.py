@@ -458,9 +458,10 @@ def test_briefs_are_clipped_without_signoff_flag():
 def test_brief_end_reaches_a_later_cut_over_silent_footage():
     b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=6.0)  # 6 s of silent footage
     items = b.items
-    # A report in the same place keeps the ±3 s rule: it ends after its sign-off.
+    # A report without a sign-off in the same place also reaches the cut (NO_SIGNOFF_MAX_TAIL,
+    # 2026-12-10); a report with one keeps the ±3 s rule (test_report_without_signoff_...).
     report2 = AlignItem(2, ItemType.REPORT, True, items[1].planned_seconds, None, B2)
-    for second, expect in ((items[1], "next_item_cut"), (report2, "align")):
+    for second, expect in ((items[1], "next_item_cut"), (report2, "next_item_cut")):
         clips = {c.order: c for c in plan_clips(b.lp, [items[0], second, items[2]], b.cuts, b.silences, FPS).clips}
         assert clips[2].end_snap == expect
         if expect == "next_item_cut":
@@ -673,3 +674,23 @@ def test_text_placed_on_music_with_a_good_score_is_rejected(monkeypatch):
     monkeypatch.setattr(aligner, "NONSPEECH_SECONDS", 1e9)
     b = align_rundown(lp, items, [])[1]
     assert b.flags == [] and b.onset > music
+
+
+DESK_TALK = [  # 데스크대담: anchor questions and guest answers, no sign-off
+    S("군수님 모시고 이야기 나눠 보겠습니다.", Section.LEAD, SentenceKind.ANCHOR),
+    S("새 산업단지는 내년에 착공합니다."),
+    S("오늘 말씀 고맙습니다."),
+]
+
+
+@pytest.mark.parametrize(("gap", "snap"), [(6.0, "next_item_cut"), (14.0, "align")])
+def test_report_without_signoff_ends_at_the_next_cut_up_to_ten_seconds(gap, snap):
+    """11-25 뉴스데스크 3번: the guest's thanks after the script, the next anchor cut 3.4 s later."""
+    b = broadcast([(1, DESK_TALK, True), (2, R3, True)], gap=gap)
+    end = {x.order: x for x in plan_clips(b.lp, b.items, b.cuts, b.silences, FPS).boundaries}[1]
+    assert aligner.Flag.NO_SIGNOFF in end.flags and end.end_snap == snap
+    if snap == "next_item_cut":
+        assert end.end == pytest.approx(b.cuts[1] - 0.5 / FPS, abs=1e-3)
+    # A report with a sign-off keeps the ±3 s rule.
+    b = broadcast([(1, R1, True), (2, R3, True)], gap=gap)
+    assert {x.order: x for x in plan_clips(b.lp, b.items, b.cuts, b.silences, FPS).boundaries}[1].end_snap == "align"
