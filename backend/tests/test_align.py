@@ -694,3 +694,22 @@ def test_report_without_signoff_ends_at_the_next_cut_up_to_ten_seconds(gap, snap
     # A report with a sign-off keeps the ±3 s rule.
     b = broadcast([(1, R1, True), (2, R3, True)], gap=gap)
     assert {x.order: x for x in plan_clips(b.lp, b.items, b.cuts, b.silences, FPS).boundaries}[1].end_snap == "align"
+
+
+def test_brief_before_a_rejected_item_ends_at_the_cut_where_speech_resumes():
+    """11-26 뉴스데스크 11·12번: 12번 was cut on air after its first sentence and aligned 20 s later
+    (rejected); 11번 must still end at the anchor cut before the next speech, not at its last word."""
+    b = broadcast([(1, R1, True), (2, B2, True), (3, R3, True)], gap=2.0)
+    res = {a.order: a for a in align_rundown(b.lp, b.items, b.cuts)}
+    late = [aligner.TimedSentence(s.index, s.sentence, s.onset + 20.0, s.offset + 20.0, -7.5) for s in res[3].sentences]
+    res[3] = aligner.ItemAlignment(3, AlignStatus.ALIGNED, late, flags=[aligner.Flag.LOW_CONFIDENCE])
+    planned = {it.order: it.planned_seconds for it in b.items}
+
+    def brief_end(alignments):
+        out = boundaries.decide_boundaries(alignments, {2}, set(), planned, b.cuts, b.silences, b.lp, FPS)
+        return out[0]
+
+    fixed = brief_end([res[1], res[2], res[3]])
+    assert fixed.end_snap == "next_item_cut" and fixed.end == pytest.approx(b.cuts[2] - 0.5 / FPS, abs=1e-3)
+    # Next item not found at all: the same.
+    assert brief_end([res[1], res[2], aligner.ItemAlignment(3, AlignStatus.NOT_FOUND)]).end_snap == "next_item_cut"
