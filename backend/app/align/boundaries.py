@@ -113,6 +113,17 @@ def speech_resumes(last_offset: float, silences: list[tuple[float, float]]) -> f
     return None
 
 
+def spoken_end(signoff, silences: list[tuple[float, float]], lp: LogProbs) -> float:
+    """Where the last read sentence of a partly read item really stops: its aligned end is often
+    stretched over the silence after it (11-30 14번: 5 s; 11-25 뉴스데스크 15번, job 21: words stop at
+    1320.18 s, aligned end 1320.73 s, a cut at 1320.15 s). The start of a silence inside the sentence's
+    span with nothing said after it, else the aligned end (2026-12-10)."""
+    for a, _b in sorted(silences):
+        if signoff.onset < a < signoff.offset and lp.syllables_between(a, signoff.offset) < GREETING_SYLLABLES:
+            return a
+    return signoff.offset
+
+
 def _rejected(a: ItemAlignment) -> bool:
     return a.status != AlignStatus.ALIGNED or Flag.LOW_CONFIDENCE in a.flags or Flag.DURATION_MISMATCH in a.flags
 
@@ -156,23 +167,25 @@ def decide_boundaries(
             k = len(a.sentences) - 1
         signoff = a.sentences[k]
         start, start_snap = clip_start(lead_onset, cut_arr, silences, lp, fps)
-        end, end_snap = signoff.offset + END_PAD, "align"
+        last_word = spoken_end(signoff, silences, lp) if partial else signoff.offset
+        end, end_snap = last_word + END_PAD, "align"
         nxt = next((t for o, t in item_starts if o > a.order), None)
         following = next((x for x in alignments if x.order > a.order and x.status != AlignStatus.NO_SCRIPT), None)
         if following is not None and _rejected(following):
-            nxt = speech_resumes(signoff.offset, silences) or nxt
+            nxt = speech_resumes(last_word, silences) or nxt
         if nxt is not None:
             cut = snap_before(nxt, cut_arr)
             if a.order in report_orders:
                 use = cut is not None and (
-                    abs(cut - signoff.offset) <= END_CUT_RANGE
-                    or (Flag.NO_SIGNOFF in flags and signoff.offset < cut <= signoff.offset + NO_SIGNOFF_MAX_TAIL)
+                    abs(cut - last_word) <= END_CUT_RANGE
+                    or (Flag.NO_SIGNOFF in flags and last_word < cut <= last_word + NO_SIGNOFF_MAX_TAIL)
                 )
             else:  # a brief stops at the next anchor shot only if it comes before last word + END_PAD
-                use = cut is not None and signoff.offset - END_CUT_RANGE <= cut < signoff.offset + END_PAD
+                use = cut is not None and last_word - END_CUT_RANGE <= cut < last_word + END_PAD
             if use:
                 end, end_snap = cut - 0.5 / fps, "next_item_cut"  # stop before the blended cut frame
-        if partial and end_snap == "align":
+        if partial and end_snap == "align" and last_word == signoff.offset:
+            # No silence found to tell where the words stop (else last_word is its start).
             # The last read sentence's end is often stretched over the silence after it (11-30 14번:
             # speech ends 1111.4 s, the cut to the closing bumper at 1113.9 s, aligned end 1116.6 s).
             # A cut in that stretch with nothing said after it ends the clip.

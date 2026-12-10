@@ -727,3 +727,18 @@ def test_speech_resumes_after_a_silence_split_by_a_click():
     assert boundaries.snap_before(1363.6255, cuts) == pytest.approx(1362.5946)
     # A real gap (speech between) is not bridged.
     assert boundaries.speech_resumes(10.0, [(10.1, 11.0), (11.5, 13.0)]) == pytest.approx(11.0)
+
+
+def test_partly_read_brief_ends_a_second_after_its_words_not_at_a_cut_on_them():
+    """Job 21 (11-25 뉴스데스크 15번): words stop at 1320.18 s (silence start), aligned end 1320.73 s,
+    a scene cut at 1320.15 s. The clip ended at that cut, right on the last word; it now ends 1 s after
+    the words (user: 멘트 끝 + 1초)."""
+    lp, items, marks = _read([0, 1])
+    a = align_rundown(lp, items, [])[0]
+    last = a.sentences[-1]
+    words_end = last.offset
+    a.sentences[-1] = aligner.TimedSentence(last.index, last.sentence, last.onset, words_end + 0.55, last.score)
+    silences = [(words_end + 0.03, words_end + 3.3)]
+    cut = words_end
+    b = boundaries.decide_boundaries([a], {1}, set(), {1: items[0].planned_seconds}, [cut], silences, lp, FPS)[0]
+    assert b.end_snap == "align" and b.end == pytest.approx(words_end + 0.03 + boundaries.END_PAD, abs=1e-3)
