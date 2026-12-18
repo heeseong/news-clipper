@@ -394,3 +394,16 @@ def test_program_excluded_sources_api(api):
     pid = r.json()["id"]
     r = api.put(f"/api/programs/{pid}", json={"name": "뉴스데스크", "excluded_sources": [" 순천 ", "순천", ""]})
     assert r.json()["excluded_sources"] == ["순천"]
+
+
+def test_preview_api_without_marsl_key(client, monkeypatch):
+    """Windows test PC, 2026-12-18: NEWSROOM_PROVIDER=marsl without MARSL_API_KEY answered a bare 500."""
+    from app.core import config
+    from app.newsroom import factory
+
+    factory.set_provider(None)
+    monkeypatch.setenv("NEWSROOM_PROVIDER", "marsl")
+    monkeypatch.delenv("MARSL_API_KEY", raising=False)
+    config.get_settings.cache_clear()
+    r = client.get("/api/newsroom/rundowns", params={"date": "2026-11-02"})
+    assert r.status_code == 502 and "MARSL_API_KEY" in r.json()["detail"]
