@@ -35,8 +35,8 @@ def preview_rundown(
         if program is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "프로그램을 찾을 수 없습니다")
     info = service.ProgramInfo.of(program)
-    provider = get_provider()
     try:
+        provider = get_provider()  # a missing MARSL_API_KEY is a NewsroomError too (was a bare 500)
         day = provider.list_rundowns(broadcast_date, broadcast_date)
         match = match_rundown(day, info.name, info.broadcast_time, cue_sheet_id)
         counts, warnings = None, list(match.warnings)
