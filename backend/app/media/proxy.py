@@ -61,6 +61,11 @@ def sprite_layout(probe: ProbeResult) -> dict:
     }
 
 
+# Scene detection on an interlaced source looks at the top field only: as good as yadif for cuts
+# (server bench, job 10: 27/27 cuts the same) for a fraction of the cost (2026-12-18).
+SCENE_FIELD = "field=type=top"
+
+
 def make_proxy(
     src: Path,
     out: Path,
@@ -81,33 +86,25 @@ def make_proxy(
     """360p H.264 (by default), GOP 1 s, AAC 128k, faststart. Same frame rate as the source and
     PTS starting at 0, so a time on the proxy is the same time on the original.
 
-    The source is decoded (and deinterlaced, see `needs_deinterlace`) once and split into:
-    - the proxy,
-    - scene cut detection when `scenes_out` is given (returns the scenes data),
+    The source is decoded once and feeds, each through its own filter chain:
+    - the proxy (deinterlaced, see `needs_deinterlace`),
+    - scene cut detection when `scenes_out` is given (returns the scenes data); an interlaced
+      source is reduced to its top field first (`SCENE_FIELD`),
     - the thumbnail sprite when `sprite_out` is given, taken from the original frames rather
       than the low-resolution proxy.
+
+    Separate chains, not one `split` graph: with FFmpeg 7 the frames for a slower output of a
+    split graph queue up without limit (2026-12-18, Windows test PC with 12 GB for Docker: the
+    proxy encode lagged and ffmpeg was killed at 11 GB; 90 s of 1080i: 1 GB vs 0.15 GB). Each
+    chain fed by the decoder is throttled by its own output.
     """
     out.parent.mkdir(parents=True, exist_ok=True)
     gop = max(1, round(probe.fps))
     meta = scenes_out.with_suffix(".txt") if scenes_out else None
     sprite = sprite_layout(probe) if sprite_out else None
+    head = [DEINTERLACE] if needs_deinterlace(probe, height, always_deinterlace) else []
 
-    branches = [f"{','.join(_scale_filters(probe, height))}[proxy]"]
-    if meta is not None:
-        meta.parent.mkdir(parents=True, exist_ok=True)
-        branches.append(f"{scene_filter(scene_threshold, meta)}[scenes]")
-    if sprite is not None:
-        branches.append(
-            f"fps=1,scale={sprite['width']}:{sprite['height']},"
-            f"tile={sprite['columns']}x{sprite['rows']}[sprite]"
-        )
-    head = f"{DEINTERLACE}," if needs_deinterlace(probe, height, always_deinterlace) else ""
-    labels = [f"[b{i}]" for i in range(len(branches))]
-    graph = f"[0:v:0]{head}split={len(branches)}{''.join(labels)};" + ";".join(
-        f"{label}{branch}" for label, branch in zip(labels, branches, strict=True)
-    )
-
-    args = ["-i", str(src), "-filter_complex", graph, "-map", "[proxy]"]
+    args = ["-i", str(src), "-map", "0:v:0", "-filter:v", ",".join(head + _scale_filters(probe, height))]
     if audio_order is not None:
         args += ["-map", f"0:a:{audio_order}", "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
     args += [
@@ -118,12 +115,23 @@ def make_proxy(
         "-map_metadata", "-1",
         str(_part(out)),
     ]  # fmt: skip
-    if sprite_out is not None:
+    if sprite_out is not None and sprite is not None:
         sprite_out.parent.mkdir(parents=True, exist_ok=True)
-        args += ["-map", "[sprite]", "-frames:v", "1", "-q:v", "5", "-update", "1", str(_part(sprite_out))]
+        chain = f"fps=1,scale={sprite['width']}:{sprite['height']},tile={sprite['columns']}x{sprite['rows']}"
+        args += ["-map", "0:v:0", "-filter:v", chain, "-frames:v", "1", "-q:v", "5", "-update", "1",
+                 str(_part(sprite_out))]  # fmt: skip
     if meta is not None:
-        # Mapping audio keeps cut times on the file-start axis (see analysis.detect_scenes).
-        args += ["-map", "[scenes]", "-f", "null", "-"]
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        field = [SCENE_FIELD] if probe.interlaced else []
+        args += [
+            "-map",
+            "0:v:0",
+            "-filter:v",
+            ",".join(field + [scene_filter(scene_threshold, meta)]),
+            "-f",
+            "null",
+            "-",
+        ]
     run_ffmpeg(args, duration=probe.duration, on_progress=on_progress, timeout=timeout)
     _part(out).replace(out)
     if sprite_out is not None and sprite is not None:
